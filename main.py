@@ -229,10 +229,10 @@ if IS_WINDOWS:
             os.environ['QTWEBENGINE_RESOURCES_PATH'] = _qt_resources_dir
 
         if os.path.isdir(_qt_bin_dir):
-            if not _is_msix_environment():
-                os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--single-process --no-sandbox --disable-gpu'
-            else:
-                os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--no-sandbox --disable-gpu'
+            # 不使用 --single-process：QtWebEngine 的渲染进程会和主进程共用，
+            # 验证码页面一旦崩溃会直接带走整个应用。保留 no-sandbox/disable-gpu
+            # 兼容现有环境，让 WebEngine 使用独立渲染进程。
+            os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--no-sandbox --disable-gpu'
 
         if _is_msix_environment():
             os.environ['QT_OPENGL'] = 'software'

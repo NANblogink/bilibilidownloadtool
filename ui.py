@@ -4281,6 +4281,37 @@ def _get_web_channel_cls():
     return QWebChannel
 
 
+def _webengine_runtime_ready():
+    """检查 QtWebEngine 运行资源，避免资源缺失时创建 WebEngine 导致原生崩溃。"""
+    try:
+        import os
+        from PyQt5.QtCore import QLibraryInfo
+
+        resource_dirs = []
+        env_resources = os.environ.get('QTWEBENGINE_RESOURCES_PATH', '')
+        if env_resources:
+            resource_dirs.append(env_resources)
+        try:
+            data_path = QLibraryInfo.location(QLibraryInfo.DataPath)
+            if data_path:
+                resource_dirs.append(os.path.join(data_path, 'resources'))
+        except Exception:
+            pass
+        try:
+            import PyQt5
+            pyqt_dir = os.path.dirname(PyQt5.__file__)
+            resource_dirs.append(os.path.join(pyqt_dir, 'Qt5', 'resources'))
+        except Exception:
+            pass
+
+        for resource_dir in resource_dirs:
+            if resource_dir and os.path.isfile(os.path.join(resource_dir, 'icudtl.dat')):
+                return True, ''
+        return False, 'Qt WebEngine 资源缺失（resources/icudtl.dat 未找到）'
+    except Exception as e:
+        return False, f'Qt WebEngine 资源检查失败: {e}'
+
+
 class CaptchaHandler(QObject):
     def __init__(self, callback, dialog):
         super().__init__()
@@ -4375,6 +4406,17 @@ def show_captcha_dialog(gt, challenge, callback, parent=None):
         
         web_view = None
         web_engine_error = None
+        _webengine_ready, _webengine_reason = _webengine_runtime_ready()
+        if not _webengine_ready:
+            web_engine_error = _webengine_reason
+            logger.error(f"人机验证不可用：{_webengine_reason}")
+            QMessageBox.warning(parent or None, "人机验证不可用",
+                "当前安装包缺少 Qt WebEngine 运行资源，无法打开人机验证窗口。\n\n"
+                "请重新安装完整版本，或使用扫码登录。\n\n"
+                f"错误详情: {_webengine_reason}",
+                QMessageBox.Ok)
+            callback(None, None, None)
+            return None
         try:
             web_view = _get_web_engine_view_cls()()
             web_view.page().renderProcessTerminated.connect(
@@ -9548,7 +9590,7 @@ class SignalEmitter(QObject):
     network_test_result = pyqtSignal(bool, str)
     folders_loaded = pyqtSignal(list)
     folder_content_loaded = pyqtSignal(list)
-    folder_content_page = pyqtSignal(list, int, int)
+    folder_content_page = pyqtSignal(list, int, int, int)
     folder_content_progress = pyqtSignal(int, str)
     folder_content_finished = pyqtSignal(int)
     folder_error = pyqtSignal(str)
@@ -19463,8 +19505,10 @@ class BilibiliDownloader(BaseWindow):
             logger.debug("traceback", exc_info=True)
             logger.error(f"更新收藏内容失败：{str(e)}")
     
-    def _on_folder_content_page(self, page_items, page_num, total_count):
+    def _on_folder_content_page(self, page_items, page_num, total_count, load_seq=0):
         try:
+            if load_seq != getattr(self, '_fav_load_seq', load_seq):
+                return
             self._append_content_items(page_items, page_num, total_count)
         except Exception as e:
             logger.debug("traceback", exc_info=True)
@@ -25121,7 +25165,20 @@ class BilibiliDownloader(BaseWindow):
         
         logger.info("更新状态标签为'正在获取收藏内容...'")
         self.status_label.setText("正在获取收藏内容...")
-        
+
+        # 每次切换收藏夹递增序号；旧线程回来的数据一律丢弃，避免污染新列表。
+        self._fav_load_seq = getattr(self, '_fav_load_seq', 0) + 1
+        load_seq = self._fav_load_seq
+        old_dialog = getattr(self, '_fav_loading_dialog', None)
+        if old_dialog is not None:
+            try:
+                old_dialog.finish_and_close()
+            except Exception:
+                try:
+                    old_dialog.close()
+                except Exception:
+                    pass
+
         def clear_content_and_show_skeleton():
             if hasattr(self, 'content_list'):
                 self.content_list.clear()
@@ -25172,6 +25229,7 @@ class BilibiliDownloader(BaseWindow):
         
         loading_dialog = DataLoadingDialog(self, title="加载收藏夹", message="正在获取收藏夹内容...")
         loading_dialog.show()
+        self._fav_loading_dialog = loading_dialog
         _dialog_alive = [True]
         
         def _on_progress(value, msg):
@@ -25181,6 +25239,8 @@ class BilibiliDownloader(BaseWindow):
         
         def _on_dialog_finished():
             _dialog_alive[0] = False
+            if getattr(self, '_fav_loading_dialog', None) is loading_dialog:
+                self._fav_loading_dialog = None
             try:
                 self.signal_emitter.folder_content_progress.disconnect(_on_progress)
             except (TypeError, RuntimeError):
@@ -25200,10 +25260,14 @@ class BilibiliDownloader(BaseWindow):
                 _loaded_lock = threading.Lock()
                 
                 def progress_cb(value, msg):
+                    if load_seq != getattr(self, '_fav_load_seq', 0):
+                        return
                     if _dialog_alive[0]:
                         self.signal_emitter.folder_content_progress.emit(value, msg)
 
                 def page_cb(page_items, page_num, total_count):
+                    if load_seq != getattr(self, '_fav_load_seq', 0) or not _dialog_alive[0]:
+                        return
                     with _loaded_lock:
                         _total_loaded[0] += len(page_items)
                         loaded = _total_loaded[0]
@@ -25213,10 +25277,12 @@ class BilibiliDownloader(BaseWindow):
                             min(90, int(10 + 80 * loaded / max(total_count, 1))),
                             f"正在加载第 {page_num} 页（已获取 {loaded}/{total_count} 项）..."
                         )
-                    self.signal_emitter.folder_content_page.emit(page_items, page_num, total_count)
+                    if load_seq != getattr(self, '_fav_load_seq', 0) or not _dialog_alive[0]:
+                        return
+                    self.signal_emitter.folder_content_page.emit(page_items, page_num, total_count, load_seq)
 
                 def cancel_check():
-                    return not _dialog_alive[0]
+                    return not _dialog_alive[0] or load_seq != getattr(self, '_fav_load_seq', 0)
 
                 content = self.parser.get_folder_content(
                     folder_id, page_size=50, get_all=True,
@@ -25227,12 +25293,16 @@ class BilibiliDownloader(BaseWindow):
                     raise Exception("获取收藏夹内容返回空数据")
                 items = content.get('items') or []
                 logger.info(f"获取收藏夹内容成功，共 {len(items)} 个项目")
+                if load_seq != getattr(self, '_fav_load_seq', 0):
+                    return
                 if _dialog_alive[0]:
                     loading_dialog.finish_and_close()
                 self.signal_emitter.folder_content_finished.emit(len(items))
             except Exception as e:
                 error_str = str(e)
                 logger.debug("traceback", exc_info=True)
+                if load_seq != getattr(self, '_fav_load_seq', 0):
+                    return
                 if "-101" in error_str or "未登录" in error_str:
                     logger.error(f"获取收藏内容失败：未登录")
                     if _dialog_alive[0]:
@@ -25334,7 +25404,7 @@ class BilibiliDownloader(BaseWindow):
             except Exception:
                 pass
         QTimer.singleShot(0, update_duration_pos)
-        cover_container.resizeEvent = lambda e: (update_duration_pos(),)
+        cover_container.resizeEvent = lambda e: update_duration_pos()
         
         cover_url = item.get('cover')
         if cover_url:
