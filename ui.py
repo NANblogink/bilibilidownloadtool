@@ -4281,6 +4281,20 @@ def _get_web_channel_cls():
     return QWebChannel
 
 
+def _is_bilibili_cookie_domain(domain):
+    """只回写 B 站域名的 Cookie，避免把极验页面的第三方 Cookie 带进解析器。"""
+    d = (domain or '').strip().lower().lstrip('.')
+    return d == 'bilibili.com' or d.endswith('.bilibili.com')
+
+
+_CAPTCHA_IDENTITY_COOKIES = {'SESSDATA', 'DedeUserID', 'DedeUserID__ckMd5', 'sid', 'bili_jct'}
+
+
+def _should_sync_captcha_cookie(name, domain):
+    """只同步非登录身份的 B 站 Cookie，避免验证码窗口覆盖当前账号。"""
+    return _is_bilibili_cookie_domain(domain) and name not in _CAPTCHA_IDENTITY_COOKIES
+
+
 def _webengine_runtime_ready():
     """检查 QtWebEngine 运行资源，避免资源缺失时创建 WebEngine 导致原生崩溃。"""
     try:
@@ -4326,7 +4340,7 @@ class CaptchaHandler(QObject):
             except Exception as e:
                 logger.error(f"CaptchaHandler回调异常: {e}")
 
-def show_captcha_dialog(gt, challenge, callback, parent=None):
+def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
     try:
         
         global global_dpi_scale
@@ -4429,7 +4443,7 @@ def show_captcha_dialog(gt, challenge, callback, parent=None):
                     name = bytes(cookie.name()).decode('utf-8', errors='replace')
                     value = bytes(cookie.value()).decode('utf-8', errors='replace')
                     domain = cookie.domain()
-                    if name and value:
+                    if name and value and _should_sync_captcha_cookie(name, domain):
                         _captcha_cookies[name] = value
                 except Exception:
                     pass
@@ -4441,13 +4455,17 @@ def show_captcha_dialog(gt, challenge, callback, parent=None):
                 pass
             
             def _sync_captcha_cookies():
-                if _captcha_cookies:
-                    logger.info(f"极验验证完成，回写{len(_captcha_cookies)}个cookie到session")
-                    try:
-                        self.parser.session.cookies.update(_captcha_cookies)
-                        self.parser.cookies.update(_captcha_cookies)
-                    except Exception:
-                        pass
+                if not _captcha_cookies:
+                    return
+                if parser is None:
+                    logger.warning("极验验证完成，但未提供解析器，跳过Cookie回写")
+                    return
+                logger.info(f"极验验证完成，回写{len(_captcha_cookies)}个cookie到session")
+                try:
+                    parser.session.cookies.update(_captcha_cookies)
+                    parser.cookies.update(_captcha_cookies)
+                except Exception as e:
+                    logger.warning(f"极验验证Cookie回写失败: {e}")
             
             _captcha_sync_fn = _sync_captcha_cookies
             dialog._sync_captcha_cookies = _sync_captcha_cookies
@@ -20293,7 +20311,7 @@ class BilibiliDownloader(BaseWindow):
                 result['seccode'] = seccode
                 result['done'] = True
 
-            show_captcha_dialog(gt, challenge, _on_captcha, parent=self)
+            show_captcha_dialog(gt, challenge, _on_captcha, parent=self, parser=getattr(self, 'parser', None))
             callback(result if result else {'done': True})
         except Exception as e:
             logger.error(f"处理 v_voucher 极验验证对话框失败：{str(e)}")
@@ -34576,7 +34594,7 @@ class BilibiliDownloader(BaseWindow):
 
                                     threading.Thread(target=_run_send, daemon=True).start()
 
-                                show_captcha_dialog(ci.get("gt"), ci.get("challenge"), rl_ccb, risk_dlg)
+                                show_captcha_dialog(ci.get("gt"), ci.get("challenge"), rl_ccb, risk_dlg, parser=getattr(self, 'parser', None))
 
                             def _run_ci():
                                 result = _do_ci()
@@ -35488,7 +35506,7 @@ class BilibiliDownloader(BaseWindow):
 
                                                         threading.Thread(target=_run_sms, daemon=True).start()
 
-                                                    show_captcha_dialog(r_gt, r_challenge, r_captcha_callback, risk_sms_dialog)
+                                                    show_captcha_dialog(r_gt, r_challenge, r_captcha_callback, risk_sms_dialog, parser=getattr(self, 'parser', None))
 
                                                 def _run_risk_captcha():
                                                     result = _do_get_captcha()
@@ -35583,7 +35601,7 @@ class BilibiliDownloader(BaseWindow):
 
                     threading.Thread(target=_do_login, daemon=True).start()
 
-                show_captcha_dialog(gt, challenge, captcha_callback, login_dialog)
+                show_captcha_dialog(gt, challenge, captcha_callback, login_dialog, parser=getattr(self, 'parser', None))
 
             def _run_captcha():
                 result = _do_warmup()
@@ -35691,7 +35709,7 @@ class BilibiliDownloader(BaseWindow):
 
                     threading.Thread(target=_run_sms_send, daemon=True).start()
 
-                show_captcha_dialog(gt, challenge, captcha_callback, login_dialog)
+                show_captcha_dialog(gt, challenge, captcha_callback, login_dialog, parser=getattr(self, 'parser', None))
 
             def _run_sms_captcha():
                 result = _do_get_captcha()
@@ -35868,7 +35886,7 @@ class BilibiliDownloader(BaseWindow):
 
                                     threading.Thread(target=_run_send2, daemon=True).start()
 
-                                show_captcha_dialog(ci2.get("gt"), ci2.get("challenge"), rl2_ccb, risk_dlg2)
+                                show_captcha_dialog(ci2.get("gt"), ci2.get("challenge"), rl2_ccb, risk_dlg2, parser=getattr(self, 'parser', None))
 
                             def _run_ci2():
                                 result = _do_ci2()
