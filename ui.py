@@ -159,6 +159,23 @@ def _ft_fmt_duration(seconds):
     return "%02d:%02d" % (s // 60, s % 60)
 
 
+def _dur_to_sec(value):
+    try:
+        if isinstance(value, (int, float)):
+            return int(value)
+        s = str(value or "").strip()
+        if not s:
+            return 0
+        if ":" in s:
+            sec = 0
+            for part in s.split(":"):
+                sec = sec * 60 + int(part)
+            return sec
+        return int(float(s))
+    except Exception:
+        return 0
+
+
 class _CoverFetchThread(QThread):
     done = pyqtSignal(object)
 
@@ -19585,6 +19602,10 @@ class BilibiliDownloader(BaseWindow):
                 self._batch_stat_success = getattr(self, '_batch_stat_success', 0) + 1
                 if video_info:
                     self._batch_last_info = video_info
+                    try:
+                        self._batch_infos.append(video_info)
+                    except Exception:
+                        self._batch_infos = [video_info]
             else:
                 self._batch_stat_fail = getattr(self, '_batch_stat_fail', 0) + 1
         except Exception:
@@ -19651,8 +19672,18 @@ class BilibiliDownloader(BaseWindow):
                 def _apply_batch_preview():
                     try:
                         self.current_video_info = _info
+                        self.selected_episodes = []
+                        if hasattr(self, 'select_episode_btn'):
+                            self.select_episode_btn.setText("选择集数")
+                            self.select_episode_btn.setToolTip("")
                         self.update_ui(_info)
                         self._populate_all_in_one_tab(_info)
+                    except Exception:
+                        pass
+                    try:
+                        _all = list(getattr(self, '_batch_infos', []) or [])
+                        if len(_all) > 1:
+                            self.populate_batch_projects(_all)
                     except Exception:
                         pass
                     try:
@@ -31798,6 +31829,7 @@ class BilibiliDownloader(BaseWindow):
 
     def populate_parsed_cards(self, episodes):
         try:
+            self._batch_projects = []
             self._clear_parsed_cards()
             if not episodes:
                 self.parsed_card_panel.hide()
@@ -31825,7 +31857,57 @@ class BilibiliDownloader(BaseWindow):
         except Exception as e:
             logger.debug(f"生成解析卡片失败：{e}")
 
-    def _make_parsed_card(self, ep, index):
+    def populate_batch_projects(self, videos):
+        try:
+            self._parsed_cards = []
+            try:
+                while self.parsed_card_layout.count() > 0:
+                    item = self.parsed_card_layout.takeAt(0)
+                    w = item.widget()
+                    if w is not None:
+                        try:
+                            self.parsed_card_layout._spans.pop(w, None)
+                        except Exception:
+                            pass
+                        w.setParent(None)
+                        w.deleteLater()
+            except Exception:
+                pass
+            vids = list(videos or [])
+            self._batch_projects = vids
+            if not vids:
+                self.parsed_card_panel.hide()
+                return
+            for i, info in enumerate(vids):
+                ep = {
+                    "title": info.get("title", ""),
+                    "cover": info.get("pic", ""),
+                    "duration": _dur_to_sec(info.get("duration")),
+                    "_video_info": info,
+                }
+                card = self._make_parsed_card(ep, i, readonly=True)
+                if card is None:
+                    continue
+                self.parsed_card_layout.addWidget(card)
+            try:
+                self.parsed_count_label.setText(
+                    "已解析 %d 个项目，点击卡片可切换" % len(vids))
+            except Exception:
+                pass
+            try:
+                self.parsed_card_layout.invalidate()
+            except Exception:
+                pass
+            self.parsed_card_panel.show()
+            try:
+                self.parsed_card_host.refresh_height()
+            except Exception:
+                pass
+            QTimer.singleShot(0, self.parsed_card_host.refresh_height)
+        except Exception as e:
+            logger.debug(f"渲染批量解析项目失败：{e}")
+
+    def _make_parsed_card(self, ep, index, readonly=False):
         card = QFrame()
         card.setObjectName("parsedCard")
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -31874,7 +31956,10 @@ class BilibiliDownloader(BaseWindow):
         chk = QCheckBox()
         chk.setChecked(False)
         chk.setCursor(Qt.PointingHandCursor)
-        chk.toggled.connect(self._on_parsed_card_toggled)
+        if readonly:
+            chk.hide()
+        else:
+            chk.toggled.connect(self._on_parsed_card_toggled)
         foot.addWidget(chk)
         cv.addLayout(foot)
 
@@ -31883,6 +31968,23 @@ class BilibiliDownloader(BaseWindow):
         def _on_card_clicked(event):
             try:
                 if event.button() == Qt.LeftButton:
+                    if readonly:
+                        _vi = ep.get("_video_info") if isinstance(ep, dict) else None
+                        if _vi:
+                            try:
+                                self.current_video_info = _vi
+                                self.selected_episodes = []
+                                if hasattr(self, 'select_episode_btn'):
+                                    self.select_episode_btn.setText("选择集数")
+                                    self.select_episode_btn.setToolTip("")
+                                self.update_ui(_vi)
+                                if hasattr(self, 'status_label'):
+                                    self.status_label.setText(
+                                        "已切换到：" + str(_vi.get("title") or "")[:40])
+                            except Exception:
+                                pass
+                        event.accept()
+                        return
                     chk.setChecked(not chk.isChecked())
                     event.accept()
                     return
@@ -31901,7 +32003,7 @@ class BilibiliDownloader(BaseWindow):
 
     def _update_parsed_card_visibility(self):
         try:
-            if not getattr(self, "_parsed_cards", None):
+            if not getattr(self, "_parsed_cards", None) and not getattr(self, "_batch_projects", None):
                 try:
                     self.parsed_card_panel.hide()
                 except Exception:
@@ -32673,6 +32775,7 @@ class BilibiliDownloader(BaseWindow):
         self._batch_stat_success = 0
         self._batch_stat_fail = 0
         self._batch_last_info = None
+        self._batch_infos = []
 
         try:
             self.status_label.setText(f"开始批量解析{len(urls)}个链接...")
