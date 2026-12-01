@@ -19615,7 +19615,6 @@ class BilibiliDownloader(BaseWindow):
 
         if finished < total:
             return
-        # 全部解析结束：复位主界面状态，避免状态栏长期停留在“开始批量解析…”
         ok_count = getattr(self, '_batch_stat_success', 0)
         fail_count = getattr(self, '_batch_stat_fail', 0)
         summary = f"批量解析完成：成功 {ok_count} 个" + (f"，失败 {fail_count} 个" if fail_count else "")
@@ -19644,7 +19643,6 @@ class BilibiliDownloader(BaseWindow):
             self.show_notification(summary, "success" if not fail_count else "info")
         except Exception:
             pass
-        # 把批量解析窗口提到前台，让用户明确看到结果所在
         try:
             for w in QApplication.topLevelWidgets():
                 if isinstance(w, QMainWindow) and w.windowTitle() == "批量解析结果" and w.isVisible():

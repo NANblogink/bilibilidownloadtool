@@ -2186,7 +2186,6 @@ class DownloadManager(QObject):
                         sub_data = sub_resp.json() if sub_resp.status_code == 200 else {}
                         subtitles = sub_data.get('data', {}).get('subtitle', {}).get('subtitles', [])
                         if subtitles:
-                            # 默认只下首选语言，避免一次产出多份字幕文件
                             _pref_lang = "zh"
                             try:
                                 _pref_lang = str(task_info['parser'].config.get_app_setting("subtitle_language", "zh") or "zh").lower()
