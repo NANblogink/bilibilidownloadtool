@@ -19583,6 +19583,8 @@ class BilibiliDownloader(BaseWindow):
         try:
             if success:
                 self._batch_stat_success = getattr(self, '_batch_stat_success', 0) + 1
+                if video_info:
+                    self._batch_last_info = video_info
             else:
                 self._batch_stat_fail = getattr(self, '_batch_stat_fail', 0) + 1
         except Exception:
@@ -19641,6 +19643,24 @@ class BilibiliDownloader(BaseWindow):
             pass
         try:
             self.show_notification(summary, "success" if not fail_count else "info")
+        except Exception:
+            pass
+        try:
+            _info = getattr(self, '_batch_last_info', None)
+            if _info:
+                def _apply_batch_preview():
+                    try:
+                        self.current_video_info = _info
+                        self.update_ui(_info)
+                        self._populate_all_in_one_tab(_info)
+                    except Exception:
+                        pass
+                    try:
+                        if hasattr(self, 'status_label') and self.status_label:
+                            self.status_label.setText(summary)
+                    except Exception:
+                        pass
+                QTimer.singleShot(0, _apply_batch_preview)
         except Exception:
             pass
         try:
@@ -32652,6 +32672,7 @@ class BilibiliDownloader(BaseWindow):
         self.parse_cancelled = False
         self._batch_stat_success = 0
         self._batch_stat_fail = 0
+        self._batch_last_info = None
 
         try:
             self.status_label.setText(f"开始批量解析{len(urls)}个链接...")
