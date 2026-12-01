@@ -6584,7 +6584,7 @@ class BilibiliParser:
                             elif qn == 126:
                                 quality_name = "杜比视界"
 
-                        if qn in [125, 127]:
+                        if qn in [125, 126, 127]:
                             has_hevc = True
 
                         if not is_quality_available(qn, is_login, is_vip):
@@ -6729,7 +6729,7 @@ class BilibiliParser:
                             elif qn == 126:
                                 quality_name = "杜比视界"
 
-                        if qn in [125, 127]:
+                        if qn in [125, 126, 127]:
                             has_hevc = True
                             quality_name += " (HEVC)"
 
@@ -6829,7 +6829,7 @@ class BilibiliParser:
                                 for video in data_source['dash']['video']:
                                     qn = video.get('id', 0)
                                     quality_name = quality_map.get(qn, f"未知画质({qn})")
-                                    if qn in [125, 127]:
+                                    if qn in [125, 126, 127]:
                                         has_hevc = True
                                         quality_name += " (HEVC)"
                                     if not is_quality_available(qn, is_login, is_vip):
@@ -6864,7 +6864,7 @@ class BilibiliParser:
                                 for qn in accept_quality:
                                     qn = int(qn)
                                     quality_name = quality_map.get(qn, f"未知画质({qn})")
-                                    if qn in [125, 127]:
+                                    if qn in [125, 126, 127]:
                                         has_hevc = True
                                         quality_name += " (HEVC)"
                                     if not is_quality_available(qn, is_login, is_vip):
@@ -6945,7 +6945,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -6991,7 +6991,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7067,7 +7067,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7113,7 +7113,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7186,7 +7186,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7232,7 +7232,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7311,7 +7311,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7357,7 +7357,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7431,7 +7431,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7477,7 +7477,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7547,7 +7547,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):
@@ -7593,7 +7593,7 @@ class BilibiliParser:
                                             quality_name = "1080P60 高帧率"
                                         elif qn == 126:
                                             quality_name = "杜比视界"
-                                        if qn in [125, 127]:
+                                        if qn in [125, 126, 127]:
                                             has_hevc = True
                                             quality_name += " (HEVC)"
                                         if not is_quality_available(qn, is_login, is_vip):

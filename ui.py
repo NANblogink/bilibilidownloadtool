@@ -5018,7 +5018,12 @@ class ExpandedCard(QDialog):
 
         self.download_danmaku_checkbox = QCheckBox("弹幕")
         self.download_danmaku_checkbox.setStyleSheet(f"font-size: {scale(10)}px;")
-        self.download_danmaku_checkbox.setChecked(True)
+        auto_danmaku = False
+        try:
+            auto_danmaku = bool(self.floating_ball.parent.config.get_app_setting("auto_download_danmaku", False))
+        except Exception:
+            pass
+        self.download_danmaku_checkbox.setChecked(auto_danmaku)
 
         self.download_cover_checkbox = QCheckBox("封面")
         self.download_cover_checkbox.setStyleSheet(f"font-size: {scale(10)}px;")
@@ -14789,11 +14794,15 @@ class TaskManagerWindow(BaseWindow):
                 qn_label.setMinimumWidth(scale(100))
                 qn_label.setMinimumHeight(scale(36))
                 qn_map = {
-                    '112': '1080P60 (会员)',
-                    '120': '1080P+ (会员)',
-                    '125': '4K (会员)',
                     '127': '8K (会员)',
+                    '126': '杜比视界 (会员)',
+                    '125': '4K HDR 高码率 (会员)',
+                    '120': '4K (会员)',
+                    '116': '1080P60 高帧率 (会员)',
+                    '112': '1080P+ (会员)',
+                    '100': '1080P 智能修复',
                     '80': '1080P',
+                    '74': '720P60 高帧率',
                     '64': '720P',
                     '32': '480P',
                     '16': '360P'
@@ -19572,6 +19581,13 @@ class BilibiliDownloader(BaseWindow):
     
     def _on_batch_parse_result(self, link_data, success, video_info):
         try:
+            if success:
+                self._batch_stat_success = getattr(self, '_batch_stat_success', 0) + 1
+            else:
+                self._batch_stat_fail = getattr(self, '_batch_stat_fail', 0) + 1
+        except Exception:
+            pass
+        try:
             self.update_batch_parse_video_info(link_data, success, video_info)
         except Exception:
             pass
@@ -19581,12 +19597,60 @@ class BilibiliDownloader(BaseWindow):
             if hasattr(self, 'batch_progress_bar') and self.batch_progress_bar:
                 self.batch_progress_bar.setMaximum(total)
                 self.batch_progress_bar.setValue(finished)
+        except RuntimeError:
+            self.batch_progress_bar = None
+        except Exception:
+            pass
+        try:
             if hasattr(self, 'batch_progress_label') and self.batch_progress_label:
                 if finished >= total:
                     self.batch_progress_label.setText(f"解析完成 {total}/{total}")
                     self.batch_progress_label.setStyleSheet(scale_style("font-size: 15px; color: #52c41a;"))
                 else:
                     self.batch_progress_label.setText(message)
+        except RuntimeError:
+            self.batch_progress_label = None
+        except Exception:
+            pass
+
+        if finished < total:
+            return
+        # 全部解析结束：复位主界面状态，避免状态栏长期停留在“开始批量解析…”
+        ok_count = getattr(self, '_batch_stat_success', 0)
+        fail_count = getattr(self, '_batch_stat_fail', 0)
+        summary = f"批量解析完成：成功 {ok_count} 个" + (f"，失败 {fail_count} 个" if fail_count else "")
+        try:
+            if hasattr(self, 'status_label') and self.status_label:
+                self.status_label.setText(summary)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, 'main_progress') and self.main_progress:
+                self.main_progress.setValue(0)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, 'parse_btn') and self.parse_btn:
+                self.parse_btn.setEnabled(True)
+        except Exception:
+            pass
+        try:
+            self.parse_cancelled = False
+            self.parse_stopped = False
+            self._parse_progress_handled = False
+        except Exception:
+            pass
+        try:
+            self.show_notification(summary, "success" if not fail_count else "info")
+        except Exception:
+            pass
+        # 把批量解析窗口提到前台，让用户明确看到结果所在
+        try:
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, QMainWindow) and w.windowTitle() == "批量解析结果" and w.isVisible():
+                    w.raise_()
+                    w.activateWindow()
+                    break
         except Exception:
             pass
     
@@ -22475,7 +22539,12 @@ class BilibiliDownloader(BaseWindow):
         extra_group_layout.setContentsMargins(scale(8), scale(12), scale(8), scale(8))
         
         self.all_danmaku_checkbox = QCheckBox("弹幕")
-        self.all_danmaku_checkbox.setChecked(True)
+        try:
+            _auto_dm = bool(self.config.get_app_setting("auto_download_danmaku", False))
+        except Exception:
+            _auto_dm = False
+        self.all_danmaku_checkbox.setChecked(_auto_dm)
+        self.all_danmaku_checkbox.setToolTip("勾选后会额外生成弹幕文件（.xml/.ass），不需要就取消勾选")
         self.all_danmaku_checkbox.setStyleSheet(scale_style("font-size: 15px;"))
         extra_group_layout.addWidget(self.all_danmaku_checkbox)
         
@@ -24319,7 +24388,12 @@ class BilibiliDownloader(BaseWindow):
         extra_group_layout.setContentsMargins(scale(8), scale(12), scale(8), scale(8))
         
         self.all_danmaku_checkbox = QCheckBox("弹幕")
-        self.all_danmaku_checkbox.setChecked(True)
+        try:
+            _auto_dm = bool(self.config.get_app_setting("auto_download_danmaku", False))
+        except Exception:
+            _auto_dm = False
+        self.all_danmaku_checkbox.setChecked(_auto_dm)
+        self.all_danmaku_checkbox.setToolTip("勾选后会额外生成弹幕文件（.xml/.ass），不需要就取消勾选")
         self.all_danmaku_checkbox.setStyleSheet(scale_style("font-size: 15px;"))
         extra_group_layout.addWidget(self.all_danmaku_checkbox)
         
@@ -27951,14 +28025,22 @@ class BilibiliDownloader(BaseWindow):
                 layout = QHBoxLayout()
                 layout.setSpacing(scale(12))
 
+                _cfg_ref = getattr(self.parent_widget, 'config', None)
+
+                def _opt_default(key, fallback):
+                    try:
+                        return bool(_cfg_ref.get_app_setting(key, fallback)) if _cfg_ref else fallback
+                    except Exception:
+                        return fallback
+
                 self.download_danmaku_cb = QCheckBox("弹幕")
-                self.download_danmaku_cb.setChecked(True)
+                self.download_danmaku_cb.setChecked(_opt_default("auto_download_danmaku", False))
                 self.download_danmaku_cb.setStyleSheet(scale_style("font-size: 15px; color: #374151;"))
                 self.download_cover_cb = QCheckBox("封面")
-                self.download_cover_cb.setChecked(True)
+                self.download_cover_cb.setChecked(_opt_default("auto_download_cover", False))
                 self.download_cover_cb.setStyleSheet(scale_style("font-size: 15px; color: #374151;"))
                 self.download_subtitle_cb = QCheckBox("字幕")
-                self.download_subtitle_cb.setChecked(True)
+                self.download_subtitle_cb.setChecked(_opt_default("auto_download_subtitle", False))
                 self.download_subtitle_cb.setStyleSheet(scale_style("font-size: 15px; color: #374151;"))
 
                 self.selected_count_label = QLabel("已选择 0 个视频")
@@ -32570,8 +32652,13 @@ class BilibiliDownloader(BaseWindow):
 
         self.parse_stopped = False
         self.parse_cancelled = False
+        self._batch_stat_success = 0
+        self._batch_stat_fail = 0
 
-        self.status_label.setText(f"开始批量解析{len(urls)}个链接...")
+        try:
+            self.status_label.setText(f"开始批量解析{len(urls)}个链接...")
+        except Exception:
+            pass
 
         
         batch_parse_window = QMainWindow()
@@ -33309,7 +33396,21 @@ class BilibiliDownloader(BaseWindow):
             has_collection = bool(video_info.get("collection")) or is_bangumi or is_cheese
 
             if video_info.get("qualities"):
-                quality_text = ", ".join([q[-1] for q in video_info["qualities"]])
+                _seen_qn_txt = set()
+                _names = []
+                for _q in video_info["qualities"]:
+                    try:
+                        _qn_key = _q[0] if isinstance(_q, (tuple, list)) and len(_q) >= 2 else _q
+                    except Exception:
+                        _qn_key = _q
+                    if _qn_key in _seen_qn_txt:
+                        continue
+                    _seen_qn_txt.add(_qn_key)
+                    try:
+                        _names.append(_q[-1])
+                    except Exception:
+                        continue
+                quality_text = ", ".join(_names)
                 link_data['quality_label'].setText(f"清晰度：{quality_text}")
                 link_data['download_video_btn'].setEnabled(True)
                 link_data['download_audio_btn'].setEnabled(True)
