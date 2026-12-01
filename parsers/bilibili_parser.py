@@ -5841,11 +5841,12 @@ class BilibiliParser:
             series_url = f"https://api.bilibili.com/x/polymer/web-space/home/seasons_series?mid={mid}&page_num=1&page_size=30"
             success, data = self._api_request(series_url, timeout=8, use_cache=False, use_wbi=True)
             if not success:
-                logger.warning(f"获取UP主系列列表失败: {data.get('error', '未知')}")
+                # 无系列/合集的 UP 主该接口会返回 -400，属正常降级，不用 WARNING 误导排查
+                logger.debug(f"获取UP主系列列表失败: {data.get('error', '未知')}")
                 return []
             
             if data.get('code') != 0:
-                logger.warning(f"获取UP主系列列表API返回错误: {data.get('message', '未知')}")
+                logger.debug(f"获取UP主系列列表API返回错误: {data.get('message', '未知')}")
                 return []
             
             items_lists = data.get('data', {}).get('items_lists', {})
