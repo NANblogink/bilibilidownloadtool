@@ -9,7 +9,7 @@ from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor, QFont
 from PyQt5.QtWidgets import (
     QSystemTrayIcon, QMenu, QAction, QDialog, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QFrame, QApplication,
-    QGraphicsDropShadowEffect
+    QGraphicsDropShadowEffect, QStyle
 )
 
 logger = logging.getLogger(__name__)
@@ -125,24 +125,29 @@ class RecordingTrayManager(QObject):
 
     def _rebuild_menu(self):
         self.tray_menu.clear()
+        _style = QApplication.style()
+        _icon_play = _style.standardIcon(QStyle.SP_MediaPlay)
+        _icon_pause = _style.standardIcon(QStyle.SP_MediaPause)
+        _icon_stop = _style.standardIcon(QStyle.SP_MediaStop)
+        _icon_folder = _style.standardIcon(QStyle.SP_DirIcon)
 
         if not self.sessions:
             a = self.tray_menu.addAction("当前无录制任务")
             a.setEnabled(False)
         else:
             for sid, session in self.sessions.items():
-                status = "⏸ 暂停中" if session.paused else "● 录制中"
+                status = "暂停中" if session.paused else "录制中"
                 elapsed = session.get_elapsed_str()
                 sub = self.tray_menu.addMenu(f"{status} {session.title} [{elapsed}]")
                 if session.paused:
-                    sub.addAction("▶ 继续").triggered.connect(
+                    sub.addAction(_icon_play, "继续").triggered.connect(
                         lambda checked, s=sid: self.resume_requested.emit(s))
                 else:
-                    sub.addAction("⏸ 暂停").triggered.connect(
+                    sub.addAction(_icon_pause, "暂停").triggered.connect(
                         lambda checked, s=sid: self.pause_requested.emit(s))
-                sub.addAction("⏹ 停止").triggered.connect(
+                sub.addAction(_icon_stop, "停止").triggered.connect(
                     lambda checked, s=sid: self.stop_requested.emit(s))
-                sub.addAction("📂 文件夹").triggered.connect(
+                sub.addAction(_icon_folder, "文件夹").triggered.connect(
                     lambda checked, p=session.output_path: self._open_folder(p))
 
     def _update_display(self):

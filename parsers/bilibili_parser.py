@@ -3630,6 +3630,23 @@ class BilibiliParser:
                 executor.shutdown(wait=True)
         return results, cancelled
 
+    @staticmethod
+    def _pick_current_episode(full_info, media_id):
+        """单集链接（play/epXXXX）解析时定位到该集，不再一律取第一集。"""
+        episodes = (full_info or {}).get('episodes') or []
+        if not episodes:
+            return {}
+        target = str((full_info or {}).get('current_ep_id') or '').strip()
+        if not target:
+            mid = str(media_id or '').strip()
+            if mid.startswith('ep'):
+                target = mid[2:]
+        if target:
+            for ep in episodes:
+                if str(ep.get('ep_id', '')).strip() == target:
+                    return ep
+        return episodes[0]
+
     def _build_access_notice(self, media_type, is_charging, info, episodes, play_ok):
         """依据B站返回的门槛字段（会员标记/课程价格与购买状态/充电标志）判断不可下载内容。"""
         notices = []
@@ -4100,7 +4117,7 @@ class BilibiliParser:
                     )
                 bangumi_info = bangumi_full_info
                 season_title = bangumi_full_info['season_title']
-                first_ep = bangumi_full_info['episodes'][0]
+                first_ep = self._pick_current_episode(bangumi_full_info, media_id)
                 bvid = first_ep['bvid']
                 cid = first_ep['cid']
                 first_ep_title = first_ep.get('ep_title', f"第1集")
@@ -4120,7 +4137,7 @@ class BilibiliParser:
                     )
                 cheese_info = cheese_full_info
                 season_title = cheese_full_info['season_title']
-                first_ep = cheese_full_info['episodes'][0]
+                first_ep = self._pick_current_episode(cheese_full_info, media_id)
                 bvid = first_ep['bvid']
                 cid = first_ep['cid']
                 season_id = first_ep.get('season_id', media_id)
@@ -4183,6 +4200,17 @@ class BilibiliParser:
             
             if media_type == "cheese" and cheese_info:
                 episodes = cheese_info.get('episodes', [])
+                if parse_mode == "page_only" and episodes:
+                    _all_eps = list(episodes)
+                    _cur = None
+                    if episode_page and 1 <= episode_page <= len(_all_eps):
+                        _cur = _all_eps[episode_page - 1]
+                    else:
+                        _cur = self._pick_current_episode(cheese_info, media_id)
+                    if _cur:
+                        episodes = [_cur]
+                        cheese_info['episodes'] = episodes
+                        logger.info(f"仅指定单集模式：课程只保留 ep{_cur.get('ep_id', '')}")
                 collection = episodes  
                 logger.info(f"课程集数: {len(collection)}")
                 
@@ -4261,6 +4289,17 @@ class BilibiliParser:
                         episodes[i]['title'] = f"{ep.get('ep_title', '')}（权限不足）"
             elif media_type == "bangumi" and bangumi_info:
                 episodes = bangumi_info.get('episodes', [])
+                if parse_mode == "page_only" and episodes:
+                    _all_eps = list(episodes)
+                    _cur = None
+                    if episode_page and 1 <= episode_page <= len(_all_eps):
+                        _cur = _all_eps[episode_page - 1]
+                    else:
+                        _cur = self._pick_current_episode(bangumi_info, media_id)
+                    if _cur:
+                        episodes = [_cur]
+                        bangumi_info['episodes'] = episodes
+                        logger.info(f"仅指定单集模式：番剧只保留 ep{_cur.get('ep_id', '')}")
                 collection = episodes  
                 logger.info(f"番剧集数: {len(collection)}")
                 
@@ -4737,6 +4776,7 @@ class BilibiliParser:
                 "success": True,
                 "season_title": season_title,
                 "season_id": season_id,
+                "current_ep_id": str(id_value) if is_ep_id else "",
                 "total_episodes": len(bangumi_episodes),
                 "episodes": bangumi_episodes,
                 "cover": result.get('cover', ''),
@@ -5056,6 +5096,7 @@ class BilibiliParser:
                 "success": True,
                 "season_title": season_title,
                 "season_id": season_id,
+                "current_ep_id": str(id_value) if is_ep_id else "",
                 "total_episodes": len(cheese_episodes),
                 "episodes": cheese_episodes,
                 "cover": data.get('cover', ''),

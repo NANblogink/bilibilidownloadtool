@@ -147,6 +147,61 @@ def _task_icon(name, size, color="#94a3b8"):
     return QIcon(_task_icon_pixmap(name, size, color))
 
 
+_UI_STATE_ICON_FILES = {
+    "ok": "ui_check.png",
+    "fail": "ui_close.png",
+    "warn": "ui_warning.png",
+    "info": "ui_info.png",
+}
+_UI_STATE_URI_CACHE = {}
+
+
+def _ui_state_uri(kind):
+    if kind in _UI_STATE_URI_CACHE:
+        return _UI_STATE_URI_CACHE[kind]
+    file_name = _UI_STATE_ICON_FILES.get(kind, "")
+    uri = ""
+    if file_name:
+        bases = []
+        try:
+            from icon_manager import get_runtime_search_dirs
+            bases.extend(get_runtime_search_dirs())
+        except Exception:
+            pass
+        if getattr(sys, '_MEIPASS', ''):
+            bases.append(sys._MEIPASS)
+        bases.append(os.path.dirname(os.path.abspath(__file__)))
+        for base in bases:
+            for rel in (file_name, os.path.join("assets", "icons", file_name)):
+                p = os.path.join(base, rel)
+                if os.path.exists(p):
+                    uri = QUrl.fromLocalFile(os.path.abspath(p)).toString()
+                    break
+            if uri:
+                break
+    _UI_STATE_URI_CACHE[kind] = uri
+    return uri
+
+
+def ui_state_html(kind, size=14):
+    """界面状态图标：取图标库（assets/icons）里的图标，替换原来的 emoji。"""
+    uri = _ui_state_uri(kind)
+    if not uri:
+        return ""
+    return '<img src="%s" width="%d" height="%d" style="vertical-align:middle;">&nbsp;' % (uri, int(size), int(size))
+
+
+def ui_state_pixmap(kind, size=16):
+    uri = _ui_state_uri(kind)
+    if not uri:
+        return QPixmap()
+    path = QUrl(uri).toLocalFile()
+    pm = QPixmap(path) if path else QPixmap()
+    if pm.isNull():
+        return QPixmap()
+    return pm.scaled(int(size), int(size), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
 def _ft_fmt_duration(seconds):
     try:
         s = int(float(seconds))
@@ -9343,13 +9398,13 @@ class VideoToolWindow(BaseWindow):
                 success = self._run_ffmpeg(cmd, file_info.get('duration', 0))
 
                 if success:
-                    self._log(f"✓ 转换完成: {output_filename}")
+                    self._log(f"[完成] 转换完成: {output_filename}")
                     try:
                         self.conversion_finished.emit(output_path, True)
                     except RuntimeError:
                         break
                 else:
-                    self._log(f"✗ 转换失败: {file_info['filename']}")
+                    self._log(f"[失败] 转换失败: {file_info['filename']}")
                     try:
                         self.conversion_finished.emit(file_info['path'], False)
                     except RuntimeError:
@@ -9679,7 +9734,12 @@ class NotificationWidget(QWidget):
         self.close_btn.setStyleSheet(scale_style(
             "background-color: transparent; border: none; font-size: 15px; color: %s; padding: 0;"
             " font-family: 'Microsoft YaHei', sans-serif;" % muted))
-        self.icon_label.setText(self._ICON.get(notification_type, "i"))
+        _state_kind = {"success": "ok", "error": "fail", "warning": "warn", "info": "info"}.get(notification_type, "info")
+        _state_pm = ui_state_pixmap(_state_kind, scale(18))
+        if _state_pm.isNull():
+            self.icon_label.setText(self._ICON.get(notification_type, "i"))
+        else:
+            self.icon_label.setPixmap(_state_pm)
         self.icon_label.setStyleSheet(scale_style(
             "font-size: 15px; color: %s; font-weight: bold; font-family: 'Microsoft YaHei', sans-serif;"
             % accent))
@@ -16927,7 +16987,7 @@ class BatchDownloadWindow(BaseWindow):
             pass
         try:
             for _lbl in self.status_labels:
-                _lbl.setText(f"❌ {_reason}，未开始下载")
+                _lbl.setText(f'{ui_state_html("fail")}{_reason}，未开始下载')
                 _lbl.setStyleSheet("color: #f56c6c;")
         except Exception:
             pass
@@ -20127,24 +20187,24 @@ class BilibiliDownloader(BaseWindow):
             ffmpeg_path = self.parser.ffmpeg_local
             results.append(f"FFmpeg路径: {ffmpeg_path}")
             if os.path.exists(ffmpeg_path):
-                results.append(f"✅ FFmpeg存在: {ffmpeg_path}")
+                results.append(f"[成功] FFmpeg存在: {ffmpeg_path}")
             else:
-                results.append(f"❌ FFmpeg不存在: {ffmpeg_path}")
+                results.append(f"[失败] FFmpeg不存在: {ffmpeg_path}")
         else:
-            results.append("❌ parser未初始化，无法检查FFmpeg")
+            results.append("[失败] parser未初始化，无法检查FFmpeg")
         
         results.append("\n=== Bento4 检查 ===")
         if hasattr(self, 'parser') and self.parser:
             bento4_dir = self.parser.bento4_dir
             results.append(f"Bento4目录: {bento4_dir}")
             if os.path.exists(bento4_dir):
-                results.append(f"✅ Bento4目录存在: {bento4_dir}")
+                results.append(f"[成功] Bento4目录存在: {bento4_dir}")
                 
                 mp4decrypt_path = os.path.join(bento4_dir, exe('mp4decrypt'))
                 if os.path.exists(mp4decrypt_path):
-                    results.append(f"✅ {exe('mp4decrypt')}存在: {mp4decrypt_path}")
+                    results.append(f"[成功] {exe('mp4decrypt')}存在: {mp4decrypt_path}")
                 else:
-                    results.append(f"❌ {exe('mp4decrypt')}不存在: {mp4decrypt_path}")
+                    results.append(f"[失败] {exe('mp4decrypt')}不存在: {mp4decrypt_path}")
                     
                 try:
                     files = os.listdir(bento4_dir)
@@ -20152,7 +20212,7 @@ class BilibiliDownloader(BaseWindow):
                 except Exception as e:
                     results.append(f"列出目录失败: {str(e)}")
             else:
-                results.append(f"❌ Bento4目录不存在: {bento4_dir}")
+                results.append(f"[失败] Bento4目录不存在: {bento4_dir}")
                 
                 results.append("\n尝试查找其他路径:")
                 import sys
@@ -20167,15 +20227,15 @@ class BilibiliDownloader(BaseWindow):
                 
                 for path in possible_paths:
                     if os.path.exists(path):
-                        results.append(f"✅ 找到备选路径: {path}")
+                        results.append(f"[成功] 找到备选路径: {path}")
                         if os.path.exists(os.path.join(path, exe('mp4decrypt'))):
-                            results.append(f"   ✅ {exe('mp4decrypt')}在备选路径中存在")
+                            results.append(f"   [成功] {exe('mp4decrypt')}在备选路径中存在")
                         else:
-                            results.append(f"   ❌ {exe('mp4decrypt')}在备选路径中不存在")
+                            results.append(f"   [失败] {exe('mp4decrypt')}在备选路径中不存在")
                     else:
-                        results.append(f"❌ 备选路径不存在: {path}")
+                        results.append(f"[失败] 备选路径不存在: {path}")
         else:
-            results.append("❌ parser未初始化，无法检查Bento4")
+            results.append("[失败] parser未初始化，无法检查Bento4")
         
         results.append("\n=== 系统路径检查 ===")
         import sys
@@ -26059,6 +26119,12 @@ class BilibiliDownloader(BaseWindow):
                     self.all_episode_list.addItem(summary_item)
                 else:
                     _total_eps = len(episodes)
+                    _cur_ep_id = str(
+                        ((video_info.get("bangumi_info") or {}).get("current_ep_id"))
+                        or ((video_info.get("cheese_info") or {}).get("current_ep_id"))
+                        or video_info.get("current_ep_id")
+                        or ""
+                    ).strip()
                     for i, ep in enumerate(episodes):
                         title = format_ep_name(ep, i, video_info, total=_total_eps, seq_start=0)
                         duration_str = ""
@@ -26078,7 +26144,10 @@ class BilibiliDownloader(BaseWindow):
 
                         item = QListWidgetItem(display_text)
                         item.setData(Qt.UserRole, i)
-                        item.setCheckState(Qt.Checked)
+                        if _cur_ep_id:
+                            item.setCheckState(Qt.Checked if str(ep.get('ep_id', '')).strip() == _cur_ep_id else Qt.Unchecked)
+                        else:
+                            item.setCheckState(Qt.Checked)
                         self.all_episode_list.addItem(item)
             
             qualities = video_info.get("qualities", [])
@@ -27428,7 +27497,7 @@ class BilibiliDownloader(BaseWindow):
                     logger.warning(f"[试看提示] {_preview_notice}")
                     try:
                         if hasattr(self, 'status_label'):
-                            self.status_label.setText("⚠ 当前仅能获取试看片段，请登录大会员后重新解析")
+                            self.status_label.setText(f'{ui_state_html("warn")}当前仅能获取试看片段，请登录大会员后重新解析')
                     except Exception:
                         pass
 
@@ -27438,7 +27507,7 @@ class BilibiliDownloader(BaseWindow):
                     logger.warning(f"[下载门槛] {_access_notice}")
                     try:
                         if hasattr(self, 'status_label'):
-                            self.status_label.setText(f"⚠ {_access_notice}")
+                            self.status_label.setText(f'{ui_state_html("warn")}{_access_notice}')
                     except Exception:
                         pass
             
@@ -29024,6 +29093,22 @@ class BilibiliDownloader(BaseWindow):
         if not save_path:
             save_path = os.path.join(os.path.expanduser("~"), "Downloads", "Bilibili")
         os.makedirs(save_path, exist_ok=True)
+
+        try:
+            import shutil as _sh
+            _free_mb = _sh.disk_usage(save_path).free / (1024 * 1024)
+            if _free_mb < 2048 and len(videos) > 10:
+                _ans = QMessageBox.question(
+                    self, "磁盘空间可能不足",
+                    "保存位置：%s\n可用空间：%.0f MB\n本次共 %d 个视频。\n\n"
+                    "空间不足会导致每个任务都提示“磁盘空间不足，未开始下载”。\n"
+                    "是否仍要开始下载？" % (save_path, _free_mb, len(videos)),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if _ans != QMessageBox.Yes:
+                    self.show_notification("已取消批量下载，请清理磁盘或更换保存路径", "info")
+                    return
+        except Exception as _e:
+            logger.debug(f"批量下载前磁盘检查失败: {_e}")
 
         download_danmaku = self.config.get_app_setting("auto_download_danmaku", False)
         if hasattr(self, 'danmaku_checkbox'):
@@ -39702,18 +39787,18 @@ class CookieTestDialog(QDialog):
         try:
             self.result_text.append("\n【步骤1】检查parser是否存在...")
             if self.parser:
-                self.result_text.append("   ✓ parser存在")
+                self.result_text.append("   [成功] parser存在")
             else:
-                self.result_text.append("   ✗ parser不存在！")
+                self.result_text.append("   [失败] parser不存在！")
                 self.progress_label.setText("测试失败：parser不存在")
                 return
             
             self.result_text.append("\n【步骤2】检查cookies是否存在...")
             if hasattr(self.parser, 'cookies') and self.parser.cookies:
-                self.result_text.append(f"   ✓ cookies存在，共 {len(self.parser.cookies)} 个cookie")
+                self.result_text.append(f"   [成功] cookies存在，共 {len(self.parser.cookies)} 个cookie")
                 self.result_text.append(f"   主要cookie: {list(self.parser.cookies.keys())[:5]}...")
             else:
-                self.result_text.append("   ✗ cookies不存在！")
+                self.result_text.append("   [失败] cookies不存在！")
                 self.cookie_info_label.setText("Cookie状态: 不存在")
                 self.progress_label.setText("测试失败：cookie不存在")
                 return
@@ -39721,10 +39806,10 @@ class CookieTestDialog(QDialog):
             self.result_text.append("\n【步骤3】检查关键Cookie (SESSDATA)...")
             if 'SESSDATA' in self.parser.cookies:
                 sessdata = self.parser.cookies['SESSDATA']
-                self.result_text.append(f"   ✓ SESSDATA存在，长度: {len(sessdata)}")
+                self.result_text.append(f"   [成功] SESSDATA存在，长度: {len(sessdata)}")
                 self.result_text.append(f"   SESSDATA前20字符: {sessdata[:20]}...")
             else:
-                self.result_text.append("   ✗ SESSDATA不存在！")
+                self.result_text.append("   [失败] SESSDATA不存在！")
                 self.result_text.append(f"   存在的cookie: {list(self.parser.cookies.keys())}")
                 self.cookie_info_label.setText("Cookie状态: 缺少SESSDATA")
                 self.progress_label.setText("测试失败：缺少SESSDATA")
@@ -39743,20 +39828,20 @@ class CookieTestDialog(QDialog):
                             self.result_text.append(f"   verify_cookie返回: success={success}, msg={msg}")
                             
                             if success:
-                                self.result_text.append("\n【结果】✓ Cookie验证成功！")
+                                self.result_text.append("\n【结果】[成功] Cookie验证成功！")
                                 self.progress_label.setText("测试成功！")
                                 self.cookie_info_label.setText("Cookie状态: 有效")
                                 
                                 self.result_text.append("\n【步骤5】获取用户信息...")
                                 user_info = self.parser.get_user_info()
                                 if user_info.get("success"):
-                                    self.result_text.append(f"   ✓ 用户名: {user_info.get('uname', '未知')}")
-                                    self.result_text.append(f"   ✓ 用户ID: {user_info.get('uid', user_info.get('mid', '未知'))}")
-                                    self.result_text.append(f"   ✓ 头像URL: {user_info.get('face', '无')[:50]}...")
+                                    self.result_text.append(f"   [成功] 用户名: {user_info.get('uname', '未知')}")
+                                    self.result_text.append(f"   [成功] 用户ID: {user_info.get('uid', user_info.get('mid', '未知'))}")
+                                    self.result_text.append(f"   [成功] 头像URL: {user_info.get('face', '无')[:50]}...")
                                 else:
-                                    self.result_text.append(f"   ✗ 获取用户信息失败: {user_info.get('msg', '未知错误')}")
+                                    self.result_text.append(f"   [失败] 获取用户信息失败: {user_info.get('msg', '未知错误')}")
                             else:
-                                self.result_text.append(f"\n【结果】✗ Cookie验证失败!")
+                                self.result_text.append(f"\n【结果】[失败] Cookie验证失败!")
                                 self.result_text.append(f"   失败原因: {msg}")
                                 self.progress_label.setText(f"测试失败: {msg}")
                                 self.cookie_info_label.setText(f"Cookie状态: 无效 - {msg}")
@@ -41278,7 +41363,7 @@ class ThemeEditDialog(QDialog):
                 self.lb_check.setStyleSheet(
                     scale_style("color: #c0392b; font-size: 10px;"))
             else:
-                self.lb_check.setText("✓ 可以保存")
+                self.lb_check.setText(f'{ui_state_html("ok")}可以保存')
                 self.lb_check.setStyleSheet(
                     scale_style("color: #2e7d32; font-size: 10px;"))
         except Exception:
