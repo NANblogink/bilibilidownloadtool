@@ -36707,7 +36707,7 @@ class BilibiliDownloader(BaseWindow):
         thread_spin.setStyleSheet(scale_style("padding: 8px 12px; border: 1px solid #dde3ed; border-radius: 0;"))
         for i in range(1, 11):
             thread_spin.addItem(str(i), i)
-        current_threads = self.config.get_app_setting("max_threads", 2)
+        current_threads = self.config.get_app_setting("max_threads", 4)
         thread_spin.setCurrentIndex(current_threads - 1)
         thread_layout.addWidget(thread_spin)
         

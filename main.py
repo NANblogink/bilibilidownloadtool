@@ -837,7 +837,7 @@ if __name__ == "__main__":
                 print(f"BilibiliParser初始化成功，parser[0] = {parser[0]}")
                 from downloader import DownloadManager
                 print("正在初始化DownloadManager...")
-                max_threads = config.get_app_setting("max_threads", 2)
+                max_threads = config.get_app_setting("max_threads", 4)
                 download_manager[0] = DownloadManager(
                     parser=parser[0],
                     task_manager=task_manager[0],

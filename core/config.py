@@ -116,7 +116,7 @@ class ConfigLoader:
                 "default_save_path": _default_download_dir(),
                 "last_save_path": "",
                 "cache_dir": "",
-                "max_threads": 2,
+                "max_threads": 4,
                 "auto_convert_incompatible": False,
                 "hevc_not_supported_ask": True,
                 "add_episode_to_filename": True,
