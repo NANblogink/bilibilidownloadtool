@@ -27159,14 +27159,15 @@ class BilibiliDownloader(BaseWindow):
                         self.signal_emitter.parse_finished.emit({"success": True, "type": "audio", "id": media_id, "message": "已切换到音频Tab"})
                         return
 
-                    if media_type in ("space", "space_list"):
+                    if media_type in ("space", "space_list", "space_search"):
                         def _cancel_check():
                             return self.parse_cancelled or self.parse_stopped
 
                         def update_video_list_progress(msg):
                             progress_callback(0, msg)
 
-                        if media_type == "space":
+                        if media_type in ("space", "space_search"):
+                            _search_kw = (media_parse_video_info.get("keyword") or "").strip()
                             progress_callback(0, "获取UP主信息...")
                             space_info = self.parser.get_space_info(media_id)
                             if not space_info.get("success"):
@@ -27176,13 +27177,22 @@ class BilibiliDownloader(BaseWindow):
                                 self.signal_emitter.parse_finished.emit({"success": False, "error": error_msg})
                                 return
 
-                            progress_callback(0, "获取UP主作品列表（首页）...")
+                            if _search_kw:
+                                progress_callback(0, f'正在搜索该UP主的作品：{_search_kw}...')
+                            else:
+                                progress_callback(0, "获取UP主作品列表（首页）...")
                             videos_info = self.parser.get_space_videos(
                                 media_id,
                                 load_all=False,
                                 cancel_check=_cancel_check,
-                                progress_callback=update_video_list_progress
+                                progress_callback=update_video_list_progress,
+                                keyword=_search_kw
                             )
+                            if _search_kw:
+                                _base_name = space_info.get("name") or ""
+                                space_info["name"] = (f'{_base_name} · 搜索"{_search_kw}"'
+                                                      if _base_name else f'搜索"{_search_kw}"')
+                                space_info["search_keyword"] = _search_kw
                         else:
                             progress_callback(0, "获取合集/系列信息...")
                             try:

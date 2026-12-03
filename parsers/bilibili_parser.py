@@ -2141,7 +2141,7 @@ class BilibiliParser:
             "mid": mid
         }
 
-    def _request_space_videos_web(self, mid, page, ps, use_wbi=True):
+    def _request_space_videos_web(self, mid, page, ps, use_wbi=True, keyword=""):
         """请求 Web 端单页空间视频，返回 (success, data/error)"""
         url = "https://api.bilibili.com/x/space/wbi/arc/search" if use_wbi else "https://api.bilibili.com/x/space/arc/search"
         params = {
@@ -2149,13 +2149,17 @@ class BilibiliParser:
             "ps": ps,
             "pn": page,
             "tid": 0,
-            "keyword": "",
+            "keyword": keyword or "",
             "order": "pubdate",
             "platform": "web",
             "order_avoided": "true",
             "special_type": ""
         }
-        extra_headers = {'Referer': f'https://space.bilibili.com/{mid}/video'}
+        if keyword:
+            from urllib.parse import quote
+            extra_headers = {'Referer': f'https://space.bilibili.com/{mid}/search?keyword={quote(keyword)}'}
+        else:
+            extra_headers = {'Referer': f'https://space.bilibili.com/{mid}/video'}
         return self._api_request(url, use_wbi=use_wbi, params=params, timeout=15, extra_headers=extra_headers)
 
     def _request_space_videos_app(self, mid, ps=30, aid=None, order="pubdate"):
@@ -2238,19 +2242,20 @@ class BilibiliParser:
 
         return all_videos, total
 
-    def get_space_videos(self, mid, page=1, ps=30, load_all=False, cancel_check=None, progress_callback=None):
+    def get_space_videos(self, mid, page=1, ps=30, load_all=False, cancel_check=None, progress_callback=None, keyword=""):
         try:
-            logger.info(f"获取UP主作品列表，mid: {mid}, page: {page}, load_all: {load_all}")
+            keyword = (keyword or "").strip()
+            logger.info(f"获取UP主作品列表，mid: {mid}, page: {page}, load_all: {load_all}, keyword: {keyword or '(无)'}")
 
             logger.info("尝试使用 Web WBI 接口获取作品列表")
-            success, data = self._request_space_videos_web(mid, page, ps, use_wbi=True)
+            success, data = self._request_space_videos_web(mid, page, ps, use_wbi=True, keyword=keyword)
             if not success:
                 logger.info(f"WBI 接口获取失败：{data.get('error')}，尝试非 WBI Web 接口")
                 time.sleep(0.3)
-                success, data = self._request_space_videos_web(mid, page, ps, use_wbi=False)
+                success, data = self._request_space_videos_web(mid, page, ps, use_wbi=False, keyword=keyword)
 
-            # Web失败回退APP
-            if not success:
+            # Web失败回退APP（搜索模式不走APP，APP接口不支持keyword，会把整页作品当结果）
+            if not success and not keyword:
                 logger.info(f"Web 接口获取失败，回退到 APP 接口：{data.get('error')}")
                 time.sleep(0.3)
                 app_videos, app_total = self._load_space_videos_app(
@@ -2278,7 +2283,7 @@ class BilibiliParser:
             all_videos = [self._parse_space_video_item(item) for item in items]
             logger.info(f"Web 接口第 {page} 页加载完成，本页 {len(all_videos)} 个，总计 {total} 个")
 
-            if load_all and total > ps * page:
+            if load_all and not keyword and total > ps * page:
                 import math
                 total_pages = math.ceil(total / ps)
                 if progress_callback:
@@ -2290,6 +2295,9 @@ class BilibiliParser:
                         if progress_callback:
                             progress_callback("已取消加载")
                         break
+
+                    # 翻页间隔，避免连续请求触发 412 风控
+                    time.sleep(0.6)
 
                     if progress_callback:
                         progress_callback(f"正在加载第 {p}/{total_pages} 页 ({len(all_videos)}/{total} 个)...")

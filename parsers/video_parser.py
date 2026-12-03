@@ -6,6 +6,17 @@ from wbi_sign import WbiSign
 
 logger = logging.getLogger(__name__)
 
+
+def _extract_space_search_keyword(url):
+    """从 UP 主空间搜索页链接中取 keyword，取不到返回空串"""
+    try:
+        from urllib.parse import urlparse, parse_qs, unquote
+        q = parse_qs(urlparse(url).query)
+        return (unquote((q.get('keyword') or [''])[0]) or '').strip()
+    except Exception:
+        return ''
+
+
 class VideoParser:
     def __init__(self):
         self.wbi_sign = WbiSign()
@@ -29,6 +40,13 @@ class VideoParser:
             list_type = type_match.group(1).lower() if type_match else 'season'
             logger.info(f"解析成功: 类型=space_list, mid={list_mid}, id={list_id}, type={list_type}")
             return {"type": "space_list", "id": f"{list_mid}:{list_id}:{list_type}", "error": ""}
+
+        space_search_match = re.search(r'space\.bilibili\.com/(\d+)/search', url, re.IGNORECASE)
+        if space_search_match:
+            mid = space_search_match.group(1)
+            keyword = _extract_space_search_keyword(url)
+            logger.info(f"解析成功: 类型=space_search, mid={mid}, keyword={keyword}")
+            return {"type": "space_search", "id": mid, "keyword": keyword, "error": ""}
 
         space_match = re.search(r'space\.bilibili\.com/(\d+)', url, re.IGNORECASE)
         if space_match:
@@ -101,6 +119,13 @@ class VideoParser:
             list_type = type_match_final.group(1).lower() if type_match_final else 'season'
             logger.info(f"解析成功: 类型=space_list, mid={list_mid}, id={list_id}, type={list_type}")
             return {"type": "space_list", "id": f"{list_mid}:{list_id}:{list_type}", "error": ""}
+
+        space_search_match = re.search(r'space\.bilibili\.com/(\d+)/search', final_url, re.IGNORECASE)
+        if space_search_match:
+            mid = space_search_match.group(1)
+            keyword = _extract_space_search_keyword(final_url)
+            logger.info(f"解析成功: 类型=space_search, mid={mid}, keyword={keyword}")
+            return {"type": "space_search", "id": mid, "keyword": keyword, "error": ""}
 
         space_match = re.search(r'space\.bilibili\.com/(\d+)', final_url, re.IGNORECASE)
         if space_match:
