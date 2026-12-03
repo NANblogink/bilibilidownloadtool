@@ -138,22 +138,34 @@ def get_bento4_sdk_dirname():
 
 CDN_URLS = {
     'ffmpeg': {
-        'win32': 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
-        'darwin': 'https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip',
-        'linux': 'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz',
+        'win32': [
+            'https://gh-proxy.com/https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip',
+            'https://ghfast.top/https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip',
+            'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+        ],
+        'darwin': ['https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip'],
+        'linux': ['https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz'],
     },
     'bento4': {
-        'win32': 'https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-microsoft-win32.zip',
-        'darwin': 'https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-apple-macosx.zip',
-        'linux': 'https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip',
+        'win32': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-microsoft-win32.zip'],
+        'darwin': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-apple-macosx.zip'],
+        'linux': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip'],
     }
 }
 
 
-def get_cdn_url(tool_name):
+def get_cdn_urls(tool_name):
     platform_key = 'win32' if IS_WINDOWS else ('darwin' if IS_MACOS else 'linux')
     urls = CDN_URLS.get(tool_name, {})
-    return urls.get(platform_key, urls.get('win32', ''))
+    val = urls.get(platform_key) or urls.get('win32') or []
+    if isinstance(val, str):
+        return [val] if val else []
+    return list(val)
+
+
+def get_cdn_url(tool_name):
+    urls = get_cdn_urls(tool_name)
+    return urls[0] if urls else ''
 
 
 def add_to_system_path(paths, user_only=True):

@@ -8,7 +8,7 @@ import requests
 from pathlib import Path
 
 from platform_utils import (
-    IS_MACOS, IS_WINDOWS, exe, get_cdn_url, get_bento4_sdk_dirname,
+    IS_MACOS, IS_WINDOWS, exe, get_cdn_url, get_cdn_urls, get_bento4_sdk_dirname,
     app_data_dir, program_files_dir, is_admin,
     add_to_system_path, remove_from_system_path,
 )
@@ -51,6 +51,26 @@ def _download_file(url, save_path, progress_callback=None):
         return True, None
     except Exception as e:
         return False, str(e)
+
+
+def _download_from_sources(urls, save_path, progress_callback=None):
+    """按顺序尝试多个下载源，任一成功即返回；国内加速源在前，官方源兜底。"""
+    last_err = ''
+    for url in (urls or []):
+        try:
+            ok, err = _download_file(url, save_path, progress_callback)
+        except Exception as e:
+            ok, err = False, str(e)
+        if ok:
+            return True, None
+        last_err = err
+        logger.warning(f"下载源失败，换下一个: {url[:90]} -> {err}")
+        try:
+            if os.path.exists(save_path):
+                os.remove(save_path)
+        except Exception:
+            pass
+    return False, last_err or '没有可用的下载源'
 
 
 def _extract_zip(zip_path, target_dir, progress_callback=None):
@@ -113,6 +133,40 @@ def _copy_if_needed(src, dst):
     return True
 
 
+def install_tools_from_local_archive(archive_path, dest_dir, progress_callback=None):
+    """解压安装包内置的 tools.tar.xz，离线安装 ffmpeg/bento4，避免联网下载。"""
+    results = {'ffmpeg_installed': False, 'bento4_installed': False}
+
+    def update(p, m):
+        if progress_callback:
+            progress_callback(int(p), m)
+
+    if not archive_path or not os.path.isfile(archive_path):
+        return results
+
+    update(30, "正在解压内置工具包（无需联网）...")
+    ok, err = _extract_archive(
+        archive_path, dest_dir,
+        lambda p, m: update(30 + int(p * 0.6), "解压内置工具..."))
+    if not ok:
+        update(90, f"内置工具包解压失败: {err}")
+        return results
+
+    results['ffmpeg_installed'] = os.path.isfile(
+        os.path.join(dest_dir, 'ffmpeg', 'bin', exe('ffmpeg')))
+    results['bento4_installed'] = os.path.isfile(
+        os.path.join(dest_dir, 'bento4', 'bin', exe('mp4decrypt')))
+    if not IS_WINDOWS:
+        for rel in ('ffmpeg/bin/' + exe('ffmpeg'), 'ffmpeg/bin/' + exe('ffprobe'),
+                    'bento4/bin/' + exe('mp4decrypt')):
+            try:
+                os.chmod(os.path.join(dest_dir, rel), 0o755)
+            except Exception:
+                pass
+    update(95, "内置工具安装完成" if results['ffmpeg_installed'] else "内置工具包内未找到 ffmpeg")
+    return results
+
+
 def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progress_callback=None):
     results = {'ffmpeg_installed': False, 'bento4_installed': False}
 
@@ -126,11 +180,11 @@ def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progres
     try:
         if need_ffmpeg:
             update(30, "正在从网络下载 FFmpeg...")
-            ffmpeg_url = get_cdn_url('ffmpeg')
-            _ff_ext = '.tar.xz' if ffmpeg_url.lower().endswith(('.tar.xz', '.txz')) else '.zip'
+            _ff_urls = get_cdn_urls('ffmpeg')
+            _ff_ext = '.tar.xz' if (_ff_urls and _ff_urls[0].lower().endswith(('.tar.xz', '.txz'))) else '.zip'
             ffmpeg_archive = os.path.join(temp_dir, 'ffmpeg' + _ff_ext)
-            ok, err = _download_file(
-                ffmpeg_url, ffmpeg_archive,
+            ok, err = _download_from_sources(
+                _ff_urls, ffmpeg_archive,
                 lambda p, m: progress_callback(int(30 + p * 0.3), f"下载 FFmpeg: {m}") if progress_callback else None
             )
             if ok:
@@ -176,15 +230,15 @@ def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progres
         if need_bento4:
             p_start = 77 if results.get('ffmpeg_installed') else 65
             update(p_start, "正在从网络下载 Bento4...")
-            bento4_url = get_cdn_url('bento4')
-            _b4_ext = '.tar.xz' if bento4_url.lower().endswith(('.tar.xz', '.txz')) else '.zip'
+            _b4_urls = get_cdn_urls('bento4')
+            _b4_ext = '.tar.xz' if (_b4_urls and _b4_urls[0].lower().endswith(('.tar.xz', '.txz'))) else '.zip'
             bento4_archive = os.path.join(temp_dir, 'bento4' + _b4_ext)
 
             def bento_progress(p, m):
                 if progress_callback:
                     progress_callback(int(p_start + p * 0.2), f"下载 Bento4: {m}")
 
-            ok, err = _download_file(bento4_url, bento4_archive, bento_progress)
+            ok, err = _download_from_sources(_b4_urls, bento4_archive, bento_progress)
             if ok:
                 update(88, "正在解压 Bento4...")
                 extract_dir = os.path.join(temp_dir, 'bento4_extract')
@@ -576,6 +630,20 @@ class ToolManager:
 
                 need_ffmpeg = need_ffmpeg and not results['ffmpeg_installed']
                 need_bento4 = need_bento4 and not results['bento4_installed']
+
+            if need_ffmpeg or need_bento4:
+                # 安装包自带 tools.tar.xz 时优先本地解压，避免联网下载
+                _local_archive = os.path.join(self.install_dir, 'tools.tar.xz')
+                if not os.path.isfile(_local_archive):
+                    _local_archive = os.path.join(os.path.dirname(self.install_dir), 'tools.tar.xz')
+                if os.path.isfile(_local_archive):
+                    update_progress(15, "解压安装包内置工具(ffmpeg/bento4)...")
+                    _archive_results = install_tools_from_local_archive(
+                        _local_archive, self.install_dir, progress_callback)
+                    results['ffmpeg_installed'] = results['ffmpeg_installed'] or _archive_results.get('ffmpeg_installed', False)
+                    results['bento4_installed'] = results['bento4_installed'] or _archive_results.get('bento4_installed', False)
+                    need_ffmpeg = need_ffmpeg and not results['ffmpeg_installed']
+                    need_bento4 = need_bento4 and not results['bento4_installed']
 
             if need_ffmpeg or need_bento4:
                 update_progress(20, "本地未找到全部工具，准备从网络下载...")
