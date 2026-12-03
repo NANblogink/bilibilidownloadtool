@@ -29246,11 +29246,16 @@ class BilibiliDownloader(BaseWindow):
                                 return None
 
                             episodes = []
-                            if media_info.get('collection'):
-                                episodes = media_info.get('collection', [])
-                            elif media_info.get('episodes'):
-                                episodes = media_info.get('episodes', [])
-                            else:
+                            _collection = media_info.get('collection') or media_info.get('episodes') or []
+                            if _collection:
+                                _cur_bvid = str(bvid or '')
+                                _cur_cid = str(media_info.get('cid', '') or '')
+                                for _ep in _collection:
+                                    if str(_ep.get('bvid', '') or '') == _cur_bvid or (
+                                            _cur_cid and str(_ep.get('cid', '') or '') == _cur_cid):
+                                        episodes = [dict(_ep)]
+                                        break
+                            if not episodes:
                                 episodes = [{
                                     'page': 1,
                                     'title': media_info.get('title', ''),
