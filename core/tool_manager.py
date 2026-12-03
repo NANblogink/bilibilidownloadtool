@@ -38,25 +38,89 @@ def _download_file(url, save_path, progress_callback=None):
 
         total_size = int(resp.headers.get('content-length', 0))
         downloaded = 0
+        last_pct = -1
 
         with open(save_path, 'wb') as f:
-            for chunk in resp.iter_content(chunk_size=8192):
+            for chunk in resp.iter_content(chunk_size=262144):
                 if chunk:
                     f.write(chunk)
                     downloaded += len(chunk)
                     if progress_callback and total_size > 0:
                         pct = int(downloaded * 100 / total_size)
-                        progress_callback(pct, f"下载中... {pct}%")
+                        if pct != last_pct:
+                            last_pct = pct
+                            progress_callback(pct, f"下载中... {pct}%")
 
         return True, None
     except Exception as e:
         return False, str(e)
 
 
+def _probe_source_speed(url, probe_bytes=262144, timeout=6):
+    """探测单个源实际吞吐（字节/秒），失败返回 0。"""
+    try:
+        resp = requests.get(url, stream=True, timeout=timeout, headers={
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Range': f'bytes=0-{probe_bytes - 1}',
+        })
+        if resp.status_code not in (200, 206):
+            resp.close()
+            return 0.0
+        t0 = time.time()
+        got = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            got += len(chunk)
+            if got >= probe_bytes:
+                break
+        resp.close()
+        dt = max(time.time() - t0, 0.001)
+        if got < 32768:
+            return 0.0
+        return got / dt
+    except Exception:
+        return 0.0
+
+
+def _rank_sources_by_speed(urls, budget=5.0):
+    """并发探测各源吞吐，按实测速度排序；总探测时间不超过 budget 秒，超时的源排最后。"""
+    urls = [u for u in (urls or []) if u]
+    if len(urls) <= 1:
+        return urls
+    pool = None
+    try:
+        from concurrent.futures import ThreadPoolExecutor, wait
+        pool = ThreadPoolExecutor(max_workers=min(4, len(urls)))
+        futs = {pool.submit(_probe_source_speed, u): u for u in urls}
+        done, pending = wait(list(futs), timeout=budget)
+        speeds = {}
+        for f in done:
+            try:
+                speeds[futs[f]] = f.result()
+            except Exception:
+                speeds[futs[f]] = 0.0
+        for f in pending:
+            f.cancel()
+        if speeds and max(speeds.values()) > 0:
+            ranked = sorted(speeds.items(), key=lambda x: x[1], reverse=True)
+            ordered = [u for u, _ in ranked] + [u for u in urls if u not in speeds]
+            logger.info('下载源测速: ' + ' | '.join(
+                f'{u.split("//")[-1][:28]}={s / 1048576:.2f}MB/s' for u, s in ranked))
+            return ordered
+    except Exception as e:
+        logger.warning(f'下载源测速失败，按原顺序尝试: {e}')
+    finally:
+        if pool is not None:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+    return urls
+
+
 def _download_from_sources(urls, save_path, progress_callback=None):
-    """按顺序尝试多个下载源，任一成功即返回；国内加速源在前，官方源兜底。"""
+    """多源并发测速后按最快优先下载，失败自动换下一个源。"""
     last_err = ''
-    for url in (urls or []):
+    for url in _rank_sources_by_speed(urls):
         try:
             ok, err = _download_file(url, save_path, progress_callback)
         except Exception as e:
