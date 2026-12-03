@@ -27390,8 +27390,24 @@ class BilibiliDownloader(BaseWindow):
                     self.parse_btn.setEnabled(True)
                 if hasattr(self, 'main_progress'):
                     self.main_progress.setValue(0)
+                _si = getattr(self, '_last_space_info', None) or {}
+                _vi = getattr(self, '_last_space_videos_info', None) or {}
+                _vids = _vi.get('videos') or []
+                try:
+                    if _si:
+                        self.video_title.setText(_si.get('name') or 'UP主视频列表')
+                        self.type_label.setText('UP主视频列表')
+                        self.duration_label.setText(f'共 {len(_vids)} 个')
+                        self.cover_label.setText('见列表窗口')
+                    else:
+                        self.video_title.setText('UP主视频列表')
+                        self.type_label.setText('UP主视频列表')
+                        self.duration_label.setText('-')
+                except Exception:
+                    pass
                 if hasattr(self, 'status_label'):
-                    self.status_label.setText("解析完成")
+                    self.status_label.setText(
+                        f"解析完成：加载 {len(_vids)} 个视频" if _vids else "解析完成")
                 return
 
             if video_info.get("type") == "live" and video_info.get("success"):
@@ -27542,6 +27558,8 @@ class BilibiliDownloader(BaseWindow):
             self.show_notification(f"显示视频列表失败：{str(e)}", "error")
 
     def _on_show_space_videos_impl(self, space_info, videos_info):
+        self._last_space_info = space_info
+        self._last_space_videos_info = videos_info
         if hasattr(self, 'parse_progress_window') and self.parse_progress_window:
             try:
                 self.parse_progress_window.close()
