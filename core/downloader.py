@@ -23,6 +23,30 @@ from bilibili_parser import BilibiliParser, estimate_download_size_mb
 from typing import Tuple
 Task = Tuple[int, dict]
 
+_CDN_MIRROR_HOSTS = [
+    'upos-sz-mirrorcos.bilivideo.com',
+    'upos-sz-mirrorali.bilivideo.com',
+    'upos-sz-mirrorhw.bilivideo.com',
+    'upos-sz-mirror08c.bilivideo.com',
+]
+
+
+def _swap_cdn_host(url, step=1):
+    """把 bilivideo 直链的 CDN 域名轮换到备用镜像，路径与签名参数保持不变。"""
+    try:
+        from urllib.parse import urlsplit, urlunsplit
+        parts = urlsplit(url)
+        host = parts.netloc.split(':')[0]
+        if 'bilivideo' not in host:
+            return ''
+        for k in range(1, len(_CDN_MIRROR_HOSTS) + 1):
+            cand = _CDN_MIRROR_HOSTS[(step + k - 1) % len(_CDN_MIRROR_HOSTS)]
+            if cand != host:
+                return urlunsplit((parts.scheme, cand, parts.path, parts.query, parts.fragment))
+    except Exception:
+        return ''
+    return ''
+
 
 def get_cache_dir(config=None, prefer_dir=None):
     cache_dir = ""
@@ -465,12 +489,42 @@ class EpisodeDownloadThread(QThread):
             except Exception as e:
                 if any(keyword in str(e) for keyword in ["Read timed out", "Remote end closed", "Connection aborted", "Connection error"]):
                     retry_count += 1
+                    if retry_count > max_retry:
+                        raise Exception(f"{media_type}下载失败：{str(e)}（CDN连接被重置，请检查网络或代理后重试）")
                     delay = min(retry_count, 3)
                     logger.warning(f"线程{self.ep_index}：{media_type}下载超时，{delay}秒后重试")
                     if retry_count == 1:
                         current_progress = self._calc_total_progress(0)
                         self.progress_updated.emit(self.ep_index, current_progress, f"{media_type}下载超时，{delay}秒后重试...")
+                    else:
+                        current_progress = self._calc_total_progress(0)
+                        self.progress_updated.emit(
+                            self.ep_index, current_progress,
+                            f"{media_type}连接被重置，正在更换线路({retry_count}/{max_retry})..."
+                        )
                     self.msleep(delay * 1000)
+                    if not self.is_running:
+                        raise Exception("下载已取消")
+                    try:
+                        _bvid = bvid or self.video_info.get('bvid', self.ep_info.get('bvid', ''))
+                        _new_v, _new_a, _new_kid = self._get_media_urls_with_retry(_bvid, self.ep_info)
+                        _new = _new_a if media_type == 'audio' else _new_v
+                        if _new and _new != url:
+                            url = _new
+                            if kid is None:
+                                kid = _new_kid
+                            logger.info(f"线程{self.ep_index}：已更换{media_type}流地址，继续重试")
+                        else:
+                            _swapped = _swap_cdn_host(url, retry_count)
+                            if _swapped:
+                                url = _swapped
+                                logger.info(f"线程{self.ep_index}：CDN 节点切换到 {url.split('/')[2]}")
+                    except Exception as _re:
+                        logger.warning(f"线程{self.ep_index}：更换地址失败，沿用原地址重试: {_re}")
+                        _swapped = _swap_cdn_host(url, retry_count)
+                        if _swapped:
+                            url = _swapped
+                            logger.info(f"线程{self.ep_index}：CDN 节点切换到 {url.split('/')[2]}")
                     continue
                 elif "403" in str(e) or "访问权限不足" in str(e):
                     logger.error(f"线程{self.ep_index}：{media_type}下载权限不足，无法下载")
@@ -2571,9 +2625,43 @@ class DownloadManager(QObject):
 
                 if any(keyword in str(e) for keyword in ["Read timed out", "Remote end closed", "Connection aborted", "Connection error"]):
                     retry_count += 1
+                    if retry_count > max_retry:
+                        raise Exception(f"{media_type}下载失败：{str(e)}（CDN连接被重置，请检查网络或代理后重试）")
                     delay = min(retry_count, 5)
                     logger.warning(f"任务{task_id}：{media_type}下载超时，{delay}秒后重试")
                     time.sleep(delay)
+                    try:
+                        _vid = None
+                        self._mutex.lock()
+                        _ti = self.active_tasks.get(task_id) or self.paused_tasks.get(task_id)
+                        if _ti:
+                            _vid = _ti.get('video_info')
+                        self._mutex.unlock()
+                        _ep = ep_info
+                        if _ep is None and _vid:
+                            _eps = _vid.get('episodes') or _vid.get('pages') or []
+                            if isinstance(_eps, list) and 0 <= ep_index < len(_eps):
+                                _ep = _eps[ep_index]
+                        _bvid = bvid or (_vid or {}).get('bvid', '')
+                        _new_v, _new_a, _new_kid = self._get_media_urls_with_retry(
+                            _bvid, dict(_ep or {}))
+                        _new = _new_a if media_type == 'audio' else _new_v
+                        if _new and _new != url:
+                            url = _new
+                            if kid is None:
+                                kid = _new_kid
+                            logger.info(f"任务{task_id}：已更换{media_type}流地址，继续重试")
+                        else:
+                            _swapped = _swap_cdn_host(url, retry_count)
+                            if _swapped:
+                                url = _swapped
+                                logger.info(f"任务{task_id}：CDN 节点切换到 {url.split('/')[2]}")
+                    except Exception as _re:
+                        logger.warning(f"任务{task_id}：更换地址失败，沿用原地址重试: {_re}")
+                        _swapped = _swap_cdn_host(url, retry_count)
+                        if _swapped:
+                            url = _swapped
+                            logger.info(f"任务{task_id}：CDN 节点切换到 {url.split('/')[2]}")
                     continue
                 elif "403" in str(e) or "访问权限不足" in str(e):
 
