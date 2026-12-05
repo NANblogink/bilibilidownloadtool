@@ -9712,10 +9712,11 @@ class BilibiliParser:
             color = danmaku['color']
             ctime = danmaku['ctime']
             mid_hash = danmaku['midHash']
+            pool = danmaku.get('pool', 0)
             content = danmaku['content'].replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-            danmaku_id = danmaku['id']
+            danmaku_id = danmaku.get('idStr') or danmaku.get('id', 0)
             
-            xml_line = f'  <d p="{time_str},{mode},{fontsize},{color},{ctime},{mid_hash},0,{danmaku_id}">{content}</d>\n'
+            xml_line = f'  <d p="{time_str},{mode},{fontsize},{color},{ctime},{pool},{mid_hash},{danmaku_id}">{content}</d>\n'
             xml_content += xml_line
         
         xml_content += xml_footer
