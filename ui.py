@@ -4954,7 +4954,7 @@ class ExpandedCard(QDialog):
         url_layout.setContentsMargins(scale(10), 0, scale(10), 0)
         self.url_edit = QLineEdit()
         self.url_edit.setPlaceholderText("输入B站视频链接，按回车解析...")
-        self.url_edit.setStyleSheet(f"padding: {scale(12)}px; border: {scale(1)}px solid #dde3ed; border-radius: 0; font-size: {scale(12)}px; background-color: #f8fafc;")
+        self.url_edit.setStyleSheet(f"padding: {scale(8)}px {scale(12)}px; border: {scale(1)}px solid #dde3ed; border-radius: 0; font-size: {scale(12)}px; background-color: #f8fafc;")
         self.url_edit.setMinimumHeight(scale(36))
         self.url_edit.returnPressed.connect(self.on_parse_clicked)
         url_layout.addWidget(self.url_edit, stretch=1)
