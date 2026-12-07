@@ -728,7 +728,6 @@ class EpisodeDownloadThread(QThread):
             logger.info(f"[编码选择] 字符串qn匹配: {str(selected_qn)}")
             return video_urls[str(selected_qn)], 7
 
-        # 兜底返回首个URL
         if video_urls:
             fallback_key = list(video_urls.keys())[0]
             logger.warning(f"[编码选择] 无精确匹配，使用兜底: {fallback_key}")
@@ -1058,7 +1057,6 @@ class DownloadManager(QObject):
         self._mutex = QMutex()
         self._task_condition = QWaitCondition()
         self._shutting_down = False
-        # 最近一次下载前置检查失败原因
         self._last_preflight_error = ""
         self._last_preflight_error_time = 0.0
         logger.info(f"下载管理器初始化，并发数：{self.max_threads}，最大并发任务数：{self.max_concurrent_tasks}")

@@ -79,7 +79,6 @@ def parse_xml(text):
         progress = _float(p[0], None)
         if progress is None:
             continue
-        # XML 里的 progress 是秒，内部统一用毫秒
         progress = progress * 1000.0
         mode = _int(p[1], 1) if len(p) > 1 else 1
         fontsize = _int(p[2], 25) if len(p) > 2 else 25
@@ -173,7 +172,6 @@ def parse_json(text):
             continue
         progress = it.get('progress', it.get('time', it.get('stime', 0)))
         progress = _float(progress, 0.0)
-        # B站接口是毫秒；本地自建 JSON 常是秒，按 10 小时阈值区分
         if progress <= 36000:
             progress = progress * 1000.0
         content = it.get('content', it.get('text', it.get('msg', '')))

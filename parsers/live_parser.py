@@ -362,7 +362,6 @@ class LiveParser:
         }
 
     def get_other_replay_list(self, live_uid, time_range=3, page=1, page_size=30):
-        # AnchorGetReplayList 只返回当前登录账号的回放，不认 live_uid，已不再用于他人回放
         result = self._get("/xlive/web-room/v1/videoService/GetOtherSliceList", {
             "live_uid": live_uid,
             "time_range": time_range,

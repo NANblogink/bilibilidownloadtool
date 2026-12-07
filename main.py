@@ -470,7 +470,6 @@ if __name__ == "__main__":
         except Exception:
             pass
 
-    # 单实例锁防多开
     _INSTANCE_MUTEX = None
     if sys.platform == 'win32':
         try:
@@ -690,7 +689,7 @@ if __name__ == "__main__":
         except Exception:
             pass
 
-    # 证书安装改为用户显式操作：启动时不再静默写入系统根证书库（原 auto_install_cert 调用已移除）
+    # 证书安装改为用户显式操作，启动时不写系统根证书库
 
     try:
         import time
@@ -879,7 +878,6 @@ if __name__ == "__main__":
         def create_main_window():
             global window
             _STARTUP_STATE['constructing'] = True
-            # 主窗口必须创建成功
             try:
                 window = BilibiliDownloader(
                     config=config,

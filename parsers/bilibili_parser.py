@@ -5602,7 +5602,6 @@ class BilibiliParser:
                         logger.info(f"从合集详情API获取到 {len(full_collection)} 个视频")
                         collection = full_collection
 
-                #否则sections
                 if not collection and 'sections' in ugc_season:
                     logger.info("使用视频信息API中的ugc_season.sections数据")
                     page_idx = 1
@@ -10683,7 +10682,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
     # ============ 单流产物封装（仅音频 / 仅视频 / 无声视频） ============
-    #
     # B站 DASH 下载得到的是 .m4s（fMP4 分片），HLS 场景是 .ts。历史上仅音频/仅视频
     # 成品直接用 move_file_no_copy 改扩展名，容器与后缀不一致，导致：
     #   1. 资源管理器「属性 → 详细信息」中时长、比特率、音频格式等全部为空
