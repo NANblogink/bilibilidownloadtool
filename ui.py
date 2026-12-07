@@ -10319,14 +10319,10 @@ class AnnouncementDialog(QDialog):
     action_triggered = pyqtSignal(dict)
 
     _THEME = {
-        "info":    {"accent": "#2563eb", "accent2": "#3b82f6", "soft": "#eff6ff",
-                    "border": "#bfdbfe", "icon": "info",  "label": "公告"},
-        "warning": {"accent": "#d97706", "accent2": "#f59e0b", "soft": "#fffbeb",
-                    "border": "#fde68a", "icon": "alert", "label": "重要提醒"},
-        "error":   {"accent": "#dc2626", "accent2": "#ef4444", "soft": "#fef2f2",
-                    "border": "#fecaca", "icon": "alert", "label": "紧急通知"},
-        "update":  {"accent": "#059669", "accent2": "#10b981", "soft": "#ecfdf5",
-                    "border": "#a7f3d0", "icon": "download", "label": "版本更新"},
+        "info":    {"icon": "info",     "label": "公告"},
+        "warning": {"icon": "alert",    "label": "重要提醒"},
+        "error":   {"icon": "alert",    "label": "紧急通知"},
+        "update":  {"icon": "download", "label": "版本更新"},
     }
 
     def __init__(self, parent, announcement):
@@ -10334,8 +10330,12 @@ class AnnouncementDialog(QDialog):
         self.ann = announcement
         ann_type = announcement.get("type", "info")
         t = self._THEME.get(ann_type, self._THEME["info"])
-        accent, accent2 = t["accent"], t["accent2"]
-        soft, border = t["soft"], t["border"]
+        # 统一跟随当前主题色，不再按公告类型另起一套绿/橙/红
+        _tk = _BRAND_TOKENS
+        accent = _tk.get("BRAND") or "#409eff"
+        accent2 = _tk.get("BRAND_HOVER") or accent
+        soft = _tk.get("BRAND_TINT") or "#f5faff"
+        border = _tk.get("BRAND_BORDER") or "#c6dcfb"
 
         title_text = announcement.get('title') or t["label"]
         content_text = announcement.get('content', '') or ''
@@ -12322,11 +12322,16 @@ class _AccentFrameWatcher(QObject):
         return False
 
 
-def install_accent_frame(win, color="#409eff", width=2):
-    """给无边框窗口装上左/右/下（含顶）的蓝色描边。"""
+def install_accent_frame(win, color=None, width=2):
+    """给无边框窗口装上左/右/下（含顶）的主题色描边。"""
     try:
         if getattr(win, "_accent_overlay", None) is not None:
             return
+        if not color:
+            try:
+                color = _BRAND_TOKENS.get("BRAND") or "#409eff"
+            except Exception:
+                color = "#409eff"
         overlay = _AccentFrameOverlay(win, color, width)
         overlay.setGeometry(win.rect())
         overlay.show()
