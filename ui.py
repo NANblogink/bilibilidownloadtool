@@ -10343,23 +10343,19 @@ class AnnouncementDialog(QDialog):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setWindowTitle(title_text)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setObjectName("annDialog")
 
         self.setStyleSheet(scale_style(f"""
-            /* 外层窗口透明：圆角与投影由内层卡片绘制，避免四角出现黑块 */
-            QDialog#annDialog {{ background: transparent; border: none; }}
+            QDialog#annDialog {{ background: #ffffff; border: none; }}
             QFrame#annCard {{
                 background-color: #ffffff;
-                border: 1px solid {border};
-                border-radius: 12px;
+                border: none;
+                border-radius: 0;
             }}
             QFrame#annCard QLabel {{ background: transparent; border: none; }}
             QWidget#annHeader {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                     stop:0 {accent}, stop:1 {accent2});
-                border-top-left-radius: 12px;
-                border-top-right-radius: 12px;
             }}
             QLabel#annHeaderIcon {{ background: transparent; }}
             QLabel#annHeaderTitle {{
@@ -10368,17 +10364,17 @@ class AnnouncementDialog(QDialog):
             QLabel#annHeaderBadge {{
                 background-color: rgba(255,255,255,0.22);
                 color: #ffffff; font-size: 12px; font-weight: 600;
-                border-radius: 8px; padding: 2px 10px;
+                border-radius: 0; padding: 2px 10px;
             }}
             QLabel#annCloseBtn {{
                 font-size: 18px; font-weight: 600; color: #ffffff;
-                background: transparent; border-radius: 8px;
+                background: transparent; border-radius: 0;
             }}
             QLabel#annCloseBtn:hover {{ background-color: rgba(255,255,255,0.24); }}
             QTextBrowser#annBody {{
                 background-color: {soft};
                 border: 1px solid {border};
-                border-radius: 10px;
+                border-radius: 0;
                 padding: 14px;
                 font-size: 15px;
                 color: #334155;
@@ -10389,14 +10385,14 @@ class AnnouncementDialog(QDialog):
                 background: transparent; width: 8px; margin: 4px 2px 4px 0;
             }}
             QScrollBar::handle:vertical {{
-                background: #cbd5e1; border-radius: 4px; min-height: 28px;
+                background: #cbd5e1; border-radius: 0; min-height: 28px;
             }}
             QScrollBar::handle:vertical:hover {{ background: #94a3b8; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
         """))
 
-        _shadow_pad = scale(16)
+        _shadow_pad = 0
         outer = QVBoxLayout(self)
         outer.setContentsMargins(_shadow_pad, _shadow_pad, _shadow_pad, _shadow_pad)
         outer.setSpacing(0)
@@ -10473,7 +10469,7 @@ class AnnouncementDialog(QDialog):
         _secondary_qss = scale_style(f"""
             QPushButton {{
                 background-color: #ffffff; color: #475569;
-                border: 1px solid #dbe2ea; border-radius: 8px;
+                border: 1px solid #dbe2ea; border-radius: 0;
                 font-size: 15px; font-weight: 500; padding: 0 18px;
             }}
             QPushButton:hover {{ border-color: {accent}; color: {accent}; background-color: {soft}; }}
@@ -10483,7 +10479,7 @@ class AnnouncementDialog(QDialog):
             QPushButton {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                     stop:0 {accent}, stop:1 {accent2});
-                color: #ffffff; border: none; border-radius: 8px;
+                color: #ffffff; border: none; border-radius: 0;
                 font-size: 15px; font-weight: 600; padding: 0 20px;
             }}
             QPushButton:hover {{ background-color: {accent2}; }}
@@ -10521,18 +10517,11 @@ class AnnouncementDialog(QDialog):
         self.adjustSize()
 
         try:
-            shadow = QGraphicsDropShadowEffect(card)
-            shadow.setBlurRadius(scale(26))
-            shadow.setColor(QColor(15, 23, 42, 70))
-            shadow.setOffset(0, scale(5))
-            card.setGraphicsEffect(shadow)
-        except Exception:
-            pass
-
-        try:
             self._drag_filter = _enable_window_drag(header, skip=(close_btn,))
         except Exception:
             pass
+
+        install_accent_frame(self)
 
 
 
