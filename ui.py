@@ -21970,6 +21970,9 @@ class BilibiliDownloader(BaseWindow):
         self.danmaku_format_combo.addItem("JSON")
         self.danmaku_format_combo.setMinimumHeight(scale(24))
         self.danmaku_format_combo.setEnabled(False)
+        _dm_popup_view = self.danmaku_format_combo.view()
+        _dm_popup_view.setMinimumHeight(scale(150))
+        _dm_popup_view.setMinimumWidth(scale(140))
         danmaku_format_layout.addWidget(danmaku_format_label)
         danmaku_format_layout.addWidget(self.danmaku_format_combo, stretch=1)
         danmaku_info_layout.addLayout(danmaku_format_layout)
@@ -21986,7 +21989,18 @@ class BilibiliDownloader(BaseWindow):
         self.select_danmaku_btn.setMinimumWidth(scale(70))
         self.select_danmaku_btn.setEnabled(False)
         self.select_danmaku_btn.clicked.connect(self.open_danmaku_selection)
-        danmaku_options_layout.addWidget(self.select_danmaku_btn)
+        _dm_btn_row = QHBoxLayout()
+        _dm_btn_row.setSpacing(scale(10))
+        _dm_btn_row.addWidget(self.select_danmaku_btn)
+
+        self.download_danmaku_only_btn = QPushButton("仅下载弹幕")
+        _fit_button_height(self.download_danmaku_only_btn)
+        self.download_danmaku_only_btn.setMinimumWidth(scale(90))
+        self.download_danmaku_only_btn.setEnabled(False)
+        self.download_danmaku_only_btn.clicked.connect(lambda: self.on_download(content_type=3))
+        _dm_btn_row.addWidget(self.download_danmaku_only_btn)
+        _dm_btn_row.addStretch(1)
+        danmaku_options_layout.addLayout(_dm_btn_row)
         
         danmaku_info_layout.addLayout(danmaku_options_layout)
         
@@ -23806,6 +23820,9 @@ class BilibiliDownloader(BaseWindow):
         self.danmaku_format_combo.addItem("JSON")
         self.danmaku_format_combo.setMinimumHeight(scale(24))
         self.danmaku_format_combo.setEnabled(False)
+        _dm_popup_view = self.danmaku_format_combo.view()
+        _dm_popup_view.setMinimumHeight(scale(150))
+        _dm_popup_view.setMinimumWidth(scale(140))
         danmaku_format_layout.addWidget(danmaku_format_label)
         danmaku_format_layout.addWidget(self.danmaku_format_combo, stretch=1)
         danmaku_info_layout.addLayout(danmaku_format_layout)
@@ -23822,7 +23839,18 @@ class BilibiliDownloader(BaseWindow):
         self.select_danmaku_btn.setMinimumWidth(scale(70))
         self.select_danmaku_btn.setEnabled(False)
         self.select_danmaku_btn.clicked.connect(self.open_danmaku_selection)
-        danmaku_options_layout.addWidget(self.select_danmaku_btn)
+        _dm_btn_row = QHBoxLayout()
+        _dm_btn_row.setSpacing(scale(10))
+        _dm_btn_row.addWidget(self.select_danmaku_btn)
+
+        self.download_danmaku_only_btn = QPushButton("仅下载弹幕")
+        _fit_button_height(self.download_danmaku_only_btn)
+        self.download_danmaku_only_btn.setMinimumWidth(scale(90))
+        self.download_danmaku_only_btn.setEnabled(False)
+        self.download_danmaku_only_btn.clicked.connect(lambda: self.on_download(content_type=3))
+        _dm_btn_row.addWidget(self.download_danmaku_only_btn)
+        _dm_btn_row.addStretch(1)
+        danmaku_options_layout.addLayout(_dm_btn_row)
         
         danmaku_info_layout.addLayout(danmaku_options_layout)
         
@@ -26209,7 +26237,7 @@ class BilibiliDownloader(BaseWindow):
             if content_type is not None:
                 download_video = content_type in (0, 2)
                 download_audio = content_type in (0, 1)
-                has_media_content = True
+                has_media_content = content_type in (0, 1, 2)
             else:
                 download_video = False
                 download_audio = False
@@ -26218,7 +26246,9 @@ class BilibiliDownloader(BaseWindow):
                 has_media_content = download_video
 
             download_danmaku = False
-            if hasattr(self, 'all_danmaku_checkbox'):
+            if content_type == 3:
+                download_danmaku = True
+            elif hasattr(self, 'all_danmaku_checkbox'):
                 download_danmaku = self.all_danmaku_checkbox.isChecked()
 
             download_cover = False
@@ -26324,6 +26354,7 @@ class BilibiliDownloader(BaseWindow):
                 "task_id": task_id,
                 "download_danmaku": download_danmaku,
                 "danmaku_format": danmaku_format,
+                "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
                 "download_video": download_video,
                 "download_audio": download_audio,
                 "download_cover": download_cover,
@@ -29695,8 +29726,13 @@ class BilibiliDownloader(BaseWindow):
                                 self.current_danmaku_data = danmaku_video_info
                                 def update_danmaku_count():
                                     try:
-                                        logger.debug("更新\1")
+                                        logger.debug("更新弹幕数量")
                                         self.select_danmaku_btn.setEnabled(True)
+                                        if count > 0:
+                                            for _attr in ('danmaku_checkbox', 'danmaku_format_combo', 'download_danmaku_only_btn'):
+                                                _w = getattr(self, _attr, None)
+                                                if _w is not None:
+                                                    _w.setEnabled(True)
                                         self.danmaku_count_label.setText(f"{count}条")
                                         self._populate_danmaku_preview()
                                         print("弹幕数量UI更新成功")
@@ -30617,7 +30653,9 @@ class BilibiliDownloader(BaseWindow):
                 download_video = self.download_video_checkbox.isChecked()
 
         download_danmaku = False
-        if hasattr(self, 'danmaku_checkbox'):
+        if content_type == 3:
+            download_danmaku = True
+        elif hasattr(self, 'danmaku_checkbox'):
             download_danmaku = self.danmaku_checkbox.isChecked()
         elif hasattr(self, 'download_danmaku_checkbox'):
             download_danmaku = self.download_danmaku_checkbox.isChecked()
@@ -30630,7 +30668,7 @@ class BilibiliDownloader(BaseWindow):
         if hasattr(self, 'download_subtitle_checkbox'):
             download_subtitle = self.download_subtitle_checkbox.isChecked()
 
-        has_content = content_type in (0, 1, 2)
+        has_content = content_type in (0, 1, 2, 3)
         if not has_content and not download_video and not download_danmaku and not download_cover and not download_subtitle:
             self.show_notification("请至少选择一种下载类型", "warning")
             return
@@ -30753,6 +30791,7 @@ class BilibiliDownloader(BaseWindow):
             "task_id": task_id,
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
+            "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -30891,7 +30930,9 @@ class BilibiliDownloader(BaseWindow):
                 download_video = self.download_video_checkbox.isChecked()
 
         download_danmaku = False
-        if hasattr(self, 'danmaku_checkbox'):
+        if content_type == 3:
+            download_danmaku = True
+        elif hasattr(self, 'danmaku_checkbox'):
             download_danmaku = self.danmaku_checkbox.isChecked()
         elif hasattr(self, 'download_danmaku_checkbox'):
             download_danmaku = self.download_danmaku_checkbox.isChecked()
@@ -30904,7 +30945,7 @@ class BilibiliDownloader(BaseWindow):
         if hasattr(self, 'download_subtitle_checkbox'):
             download_subtitle = self.download_subtitle_checkbox.isChecked()
 
-        has_content = content_type in (0, 1, 2)
+        has_content = content_type in (0, 1, 2, 3)
         if not has_content and not download_video and not download_danmaku and not download_cover and not download_subtitle:
             self.show_notification("请至少选择一种下载类型", "warning")
             return
@@ -30982,6 +31023,7 @@ class BilibiliDownloader(BaseWindow):
             "task_id": task_id,
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
+            "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -33511,6 +33553,7 @@ class BilibiliDownloader(BaseWindow):
                         "download_content_type": content_type,
                         "download_danmaku": download_danmaku,
                         "danmaku_format": danmaku_format,
+                        "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
                         "download_video": content_type in (0, 2),
                         "video_format": video_format,
                         "audio_format": audio_format,
@@ -37615,6 +37658,11 @@ class BilibiliDownloader(BaseWindow):
         danmaku_format_layout.addWidget(danmaku_format_label)
         danmaku_format_layout.addWidget(danmaku_format_combo, stretch=1)
         download_layout.addLayout(danmaku_format_layout)
+
+        danmaku_also_ass_checkbox = QCheckBox("下载 XML 弹幕时同时输出同名 ASS 字幕（播放器可直接加载）")
+        _fit_button_height(danmaku_also_ass_checkbox, extra=20)
+        danmaku_also_ass_checkbox.setChecked(bool(self.config.get_app_setting("danmaku_also_ass", True)))
+        download_layout.addWidget(danmaku_also_ass_checkbox)
         
         
         network_group = QGroupBox("网络设置")
@@ -39312,6 +39360,7 @@ class BilibiliDownloader(BaseWindow):
             self.config.set_app_setting("video_process_mode", video_process_mode_combo.currentData())
             self.config.set_app_setting("audio_quality", audio_quality_combo.currentData())
             self.config.set_app_setting("danmaku_output_format", danmaku_format_combo.currentData())
+            self.config.set_app_setting("danmaku_also_ass", danmaku_also_ass_checkbox.isChecked())
             
             self.config.set_app_setting("network_timeout", timeout_spin.currentData())
             self.config.set_app_setting("max_retry", retry_spin.currentData())

@@ -1274,7 +1274,9 @@ class DownloadManager(QObject):
             "video_process_mode": download_params.get('video_process_mode', self.config.get_app_setting("video_process_mode", "copy") if self.config else "copy"),
             "download_cover": download_params.get('download_cover', False),
             "download_subtitle": download_params.get('download_subtitle', False),
-            "sequence_start": download_params.get('sequence_start', 0)
+            "sequence_start": download_params.get('sequence_start', 0),
+            "danmaku_also_ass": download_params.get('danmaku_also_ass',
+                                                    self.config.get_app_setting("danmaku_also_ass", True) if self.config else True)
         }
 
         self._mutex.lock()
@@ -2170,11 +2172,16 @@ class DownloadManager(QObject):
                                         'SRT': '.srt',
                                         'JSON': '.json'
                                     }.get(danmaku_format, '.xml')
-                                    # 弹幕名跟随视频名，除非单独配置了模板
+                                    # 弹幕跟随视频文件主名，保证播放器能自动加载
                                     _dm_base = self._render_asset_name(
                                         'danmaku', task_info, ep_index, ep_info, clean_title)
-                                    _dm_name = _dm_base if _dm_base else clean_title
-                                    danmaku_path = os.path.join(task_info['save_path'], f"{_dm_name}{danmaku_ext}")
+                                    if _dm_base:
+                                        _dm_stem = os.path.join(task_info['save_path'], _dm_base)
+                                    elif output_path:
+                                        _dm_stem = os.path.splitext(output_path)[0]
+                                    else:
+                                        _dm_stem = os.path.join(task_info['save_path'], clean_title)
+                                    danmaku_path = f"{_dm_stem}{danmaku_ext}"
                                     with open(danmaku_path, 'w', encoding='utf-8') as f:
                                         f.write(danmaku_content)
                                     if not os.path.exists(danmaku_path) or os.path.getsize(danmaku_path) == 0:
@@ -2183,6 +2190,15 @@ class DownloadManager(QObject):
                                         if not danmaku_saved:
                                             logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕保存验证失败")
                                     logger.info(f"任务{task_id}：第{ep_index+1}集弹幕下载完成，保存为{danmaku_format}格式")
+                                    if task_info.get('danmaku_also_ass', True) and str(danmaku_format).upper() != 'ASS':
+                                        try:
+                                            _ass_content = task_info['parser'].convert_danmaku_format(danmaku_list, 'ASS')
+                                            if _ass_content:
+                                                with open(f"{_dm_stem}.ass", 'w', encoding='utf-8') as _af:
+                                                    _af.write(_ass_content)
+                                                logger.info(f"任务{task_id}：第{ep_index+1}集同时输出ASS弹幕字幕")
+                                        except Exception as _ae:
+                                            logger.warning(f"任务{task_id}：第{ep_index+1}集ASS弹幕输出失败：{_ae}")
                                 else:
                                     logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕格式转换失败")
                             else:
