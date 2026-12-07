@@ -9676,7 +9676,6 @@ except Exception:
 
 
 class DanmakuToolWindow(BaseWindow):
-    """弹幕工具：本地弹幕文件在 XML / ASS / SRT / JSON 之间互转，并按目标播放器推荐格式。"""
 
     def __init__(self, config=None, task_manager=None, main_window=None):
         super().__init__()
@@ -9941,7 +9940,6 @@ class DanmakuToolWindow(BaseWindow):
 
         return container
 
-    # ---------- 交互 ----------
     def _append_log(self, text):
         try:
             self.log_view.append(text)
@@ -10330,7 +10328,6 @@ class AnnouncementDialog(QDialog):
         self.ann = announcement
         ann_type = announcement.get("type", "info")
         t = self._THEME.get(ann_type, self._THEME["info"])
-        # 统一跟随当前主题色，不再按公告类型另起一套绿/橙/红
         _tk = _BRAND_TOKENS
         accent = _tk.get("BRAND") or "#409eff"
         accent2 = _tk.get("BRAND_HOVER") or accent
@@ -12277,7 +12274,6 @@ class _WindowResizeFilter(QObject):
 
 
 class _AccentFrameOverlay(QWidget):
-    """窗口最上层的蓝色描边，透明不拦截鼠标。"""
 
     def __init__(self, parent, color="#409eff", width=2):
         super().__init__(parent)
@@ -12323,7 +12319,6 @@ class _AccentFrameWatcher(QObject):
 
 
 def install_accent_frame(win, color=None, width=2):
-    """给无边框窗口装上左/右/下（含顶）的主题色描边。"""
     try:
         if getattr(win, "_accent_overlay", None) is not None:
             return

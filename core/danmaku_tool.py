@@ -15,7 +15,6 @@ import xml.etree.ElementTree as ET
 DANMAKU_EXTS = ('.xml', '.ass', '.srt', '.json')
 DANMAKU_FILTER = "弹幕文件 (*.xml *.ass *.srt *.json);;所有文件 (*)"
 
-# (播放器, 推荐格式, 说明)
 PLAYER_PRESETS = [
     ("弹弹play", "XML", "原生识别 B 站 XML，弹幕样式与 B 站一致"),
     ("PotPlayer", "ASS", "支持外挂 ASS，滚动弹幕靠 \\move 实现"),
