@@ -6808,6 +6808,7 @@ class ParseProgressWindow(QDialog):
         self.setAutoFillBackground(True)
         self.setWindowModality(Qt.NonModal)
         self.drag_position = None
+        install_accent_frame(self)
         self._resizing = False
         self._resize_direction = None
         self._drag_pos = None
@@ -7158,6 +7159,7 @@ class DataLoadingDialog(QDialog):
         self.setWindowModality(Qt.ApplicationModal)
         self.setAutoFillBackground(True)
         self.setFixedSize(scale(420), scale(200))
+        install_accent_frame(self)
         
         self._cancelled = False
         
@@ -7548,6 +7550,7 @@ class BaseWindow(QMainWindow):
         self.resize_direction = None
         self.edge_size = 10
         self.setMouseTracking(True)
+        install_accent_frame(self)
 
     def _get_resize_direction(self, pos):
         rect = self.rect()
@@ -12003,19 +12006,6 @@ class DanmakuSelectionDialog(QDialog):
         
         main_layout.addWidget(content_widget)
     
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        try:
-            painter = QPainter(self)
-            pen = QPen(QColor("#409eff"))
-            pen.setWidth(2)
-            painter.setPen(pen)
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRect(1, 1, self.width() - 3, self.height() - 3)
-            painter.end()
-        except Exception:
-            pass
-
     def _format_time(self, seconds):
         minutes = int(seconds // 60)
         seconds = int(seconds % 60)
@@ -12297,12 +12287,75 @@ class _WindowResizeFilter(QObject):
         event.accept()
 
 
+class _AccentFrameOverlay(QWidget):
+    """窗口最上层的蓝色描边，透明不拦截鼠标。"""
+
+    def __init__(self, parent, color="#409eff", width=2):
+        super().__init__(parent)
+        self._accent_color = QColor(color)
+        self._accent_width = max(1, int(width))
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def paintEvent(self, event):
+        try:
+            painter = QPainter(self)
+            pen = QPen(self._accent_color)
+            pen.setWidth(self._accent_width)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            half = self._accent_width // 2
+            painter.drawRect(half, half,
+                             self.width() - self._accent_width,
+                             self.height() - self._accent_width)
+            painter.end()
+        except Exception:
+            pass
+
+
+class _AccentFrameWatcher(QObject):
+    def __init__(self, window, overlay):
+        super().__init__(window)
+        self._window = window
+        self._overlay = overlay
+
+    def eventFilter(self, obj, event):
+        if obj is self._window:
+            if event.type() in (QEvent.Resize, QEvent.Show):
+                try:
+                    self._overlay.setGeometry(self._window.rect())
+                    self._overlay.raise_()
+                    self._overlay.update()
+                except Exception:
+                    pass
+        return False
+
+
+def install_accent_frame(win, color="#409eff", width=2):
+    """给无边框窗口装上左/右/下（含顶）的蓝色描边。"""
+    try:
+        if getattr(win, "_accent_overlay", None) is not None:
+            return
+        overlay = _AccentFrameOverlay(win, color, width)
+        overlay.setGeometry(win.rect())
+        overlay.show()
+        overlay.raise_()
+        win._accent_overlay = overlay
+        win._accent_watcher = _AccentFrameWatcher(win, overlay)
+        win.installEventFilter(win._accent_watcher)
+    except Exception:
+        pass
+
+
 def make_resizable(win, edge_margin=6):
     try:
         if not hasattr(win, '_resize_filter'):
             win._resize_filter = _WindowResizeFilter(win, edge_margin)
     except Exception:
         pass
+    install_accent_frame(win)
 
 
 class ResizableDialog(QDialog):
@@ -12318,6 +12371,7 @@ class ResizableDialog(QDialog):
     def setResizable(self):
         self.setMouseTracking(True)
         self.installEventFilter(self)
+        install_accent_frame(self)
     
     def eventFilter(self, obj, event):
         if obj == self and event.type() == QEvent.HoverMove:
