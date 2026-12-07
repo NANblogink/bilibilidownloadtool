@@ -9689,6 +9689,8 @@ class BilibiliParser:
                 return self._convert_to_xml(danmaku_list)
             elif format_type == "ASS":
                 return self._convert_to_ass(danmaku_list)
+            elif format_type == "SRT":
+                return self._convert_to_srt(danmaku_list)
             elif format_type == "JSON":
                 import json
                 return json.dumps(danmaku_list, ensure_ascii=False)
@@ -9733,30 +9735,90 @@ Collisions: Normal
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,SimHei,25,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Default,SimHei,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,7,10,10,10,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 '''
-        
-        ass_content = ass_header
-        layer = 0
-        for danmaku in danmaku_list:
-            start_time = self._format_ass_time(danmaku['progress'])
-            end_time = self._format_ass_time(danmaku['progress'] + 8000)
-            mode = danmaku['mode']
-            alignment = 2
-            if mode == 4:
-                alignment = 8
-            elif mode == 5:
-                alignment = 4
-            color = danmaku['color']
-            content = danmaku['content'].replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
-            
-            ass_line = f'Dialogue: {layer},{start_time},{end_time},Default,,0,0,0,,{{\\c&H{color:06X}&}}{{\\a{alignment}}}{content}\n'
-            ass_content += ass_line
-        
-        return ass_content
+
+        def _text_width(text, size=32):
+            width = 0.0
+            for ch in text:
+                width += size if ord(ch) > 127 else size * 0.55
+            return int(width)
+
+        line_height = 44
+        roll_top = 30
+        roll_rows = 19
+        fixed_rows = 5
+        bottom_y = 1040
+        duration = 8000
+        roll_free = [0] * roll_rows
+        top_free = [0] * fixed_rows
+        bottom_free = [0] * fixed_rows
+
+        events = []
+        for danmaku in sorted(danmaku_list, key=lambda d: d.get('progress', 0)):
+            try:
+                start_ms = int(danmaku.get('progress', 0))
+                end_ms = start_ms + duration
+                mode = int(danmaku.get('mode', 1))
+                color = int(danmaku.get('color', 16777215))
+                text = (danmaku.get('content') or '').replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
+                if not text.strip():
+                    continue
+                # ASS 颜色按 BGR 排列，B 站接口给的是 RGB 十进制
+                color_tag = '{\\c&H%02X%02X%02X&}' % (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
+
+                if mode in (1, 2, 3):
+                    slot = next((i for i in range(roll_rows) if roll_free[i] <= start_ms), None)
+                    if slot is None:
+                        slot = min(range(roll_rows), key=lambda i: roll_free[i])
+                    roll_free[slot] = end_ms
+                    y = roll_top + slot * line_height
+                    x_end = -_text_width(text) - 40
+                    body = '{\\an7\\move(1920,%d,%d,%d)}%s' % (y, x_end, y, text)
+                elif mode == 5:
+                    slot = next((i for i in range(fixed_rows) if top_free[i] <= start_ms), None)
+                    if slot is None:
+                        slot = 0
+                    top_free[slot] = end_ms
+                    y = roll_top + 20 + slot * line_height
+                    body = '{\\an8\\pos(960,%d)}%s' % (y, text)
+                else:
+                    slot = next((i for i in range(fixed_rows) if bottom_free[i] <= start_ms), None)
+                    if slot is None:
+                        slot = 0
+                    bottom_free[slot] = end_ms
+                    y = bottom_y - slot * line_height
+                    body = '{\\an2\\pos(960,%d)}%s' % (y, text)
+
+                events.append('Dialogue: 0,%s,%s,Default,,0,0,0,,%s%s' % (
+                    self._format_ass_time(start_ms), self._format_ass_time(end_ms), color_tag, body))
+            except Exception:
+                continue
+
+        return ass_header + '\n'.join(events) + '\n'
+
+    def _convert_to_srt(self, danmaku_list):
+        def _fmt(ms):
+            ms = int(ms)
+            return '%02d:%02d:%02d,%03d' % (
+                ms // 3600000, (ms % 3600000) // 60000, (ms % 60000) // 1000, ms % 1000)
+
+        lines = []
+        index = 0
+        for danmaku in sorted(danmaku_list, key=lambda d: d.get('progress', 0)):
+            text = (danmaku.get('content') or '').replace('\n', ' ').strip()
+            if not text:
+                continue
+            index += 1
+            start_ms = int(danmaku.get('progress', 0))
+            lines.append(str(index))
+            lines.append('%s --> %s' % (_fmt(start_ms), _fmt(start_ms + 4000)))
+            lines.append(text)
+            lines.append('')
+        return '\n'.join(lines)
         
     def _format_danmaku_time(self, ms):
         seconds = ms / 1000

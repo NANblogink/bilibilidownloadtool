@@ -26357,6 +26357,7 @@ class BilibiliDownloader(BaseWindow):
                 "download_danmaku": download_danmaku,
                 "danmaku_format": danmaku_format,
                 "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
+                "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
                 "download_video": download_video,
                 "download_audio": download_audio,
                 "download_cover": download_cover,
@@ -30794,6 +30795,7 @@ class BilibiliDownloader(BaseWindow):
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
             "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
+            "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -31026,6 +31028,7 @@ class BilibiliDownloader(BaseWindow):
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
             "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
+            "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -33556,6 +33559,7 @@ class BilibiliDownloader(BaseWindow):
                         "download_danmaku": download_danmaku,
                         "danmaku_format": danmaku_format,
                         "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
+                        "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
                         "download_video": content_type in (0, 2),
                         "video_format": video_format,
                         "audio_format": audio_format,
@@ -37665,6 +37669,11 @@ class BilibiliDownloader(BaseWindow):
         _fit_button_height(danmaku_also_ass_checkbox, extra=20)
         danmaku_also_ass_checkbox.setChecked(bool(self.config.get_app_setting("danmaku_also_ass", True)))
         download_layout.addWidget(danmaku_also_ass_checkbox)
+
+        danmaku_also_srt_checkbox = QCheckBox("同时输出同名 SRT 字幕（老旧播放器、电视盒子兼容）")
+        _fit_button_height(danmaku_also_srt_checkbox, extra=20)
+        danmaku_also_srt_checkbox.setChecked(bool(self.config.get_app_setting("danmaku_also_srt", False)))
+        download_layout.addWidget(danmaku_also_srt_checkbox)
         
         
         network_group = QGroupBox("网络设置")
@@ -39363,6 +39372,7 @@ class BilibiliDownloader(BaseWindow):
             self.config.set_app_setting("audio_quality", audio_quality_combo.currentData())
             self.config.set_app_setting("danmaku_output_format", danmaku_format_combo.currentData())
             self.config.set_app_setting("danmaku_also_ass", danmaku_also_ass_checkbox.isChecked())
+            self.config.set_app_setting("danmaku_also_srt", danmaku_also_srt_checkbox.isChecked())
             
             self.config.set_app_setting("network_timeout", timeout_spin.currentData())
             self.config.set_app_setting("max_retry", retry_spin.currentData())

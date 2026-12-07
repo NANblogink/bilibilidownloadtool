@@ -1276,7 +1276,9 @@ class DownloadManager(QObject):
             "download_subtitle": download_params.get('download_subtitle', False),
             "sequence_start": download_params.get('sequence_start', 0),
             "danmaku_also_ass": download_params.get('danmaku_also_ass',
-                                                    self.config.get_app_setting("danmaku_also_ass", True) if self.config else True)
+                                                    self.config.get_app_setting("danmaku_also_ass", True) if self.config else True),
+            "danmaku_also_srt": download_params.get('danmaku_also_srt',
+                                                    self.config.get_app_setting("danmaku_also_srt", False) if self.config else False)
         }
 
         self._mutex.lock()
@@ -2190,15 +2192,22 @@ class DownloadManager(QObject):
                                         if not danmaku_saved:
                                             logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕保存验证失败")
                                     logger.info(f"任务{task_id}：第{ep_index+1}集弹幕下载完成，保存为{danmaku_format}格式")
-                                    if task_info.get('danmaku_also_ass', True) and str(danmaku_format).upper() != 'ASS':
+                                    _extra_formats = []
+                                    if task_info.get('danmaku_also_ass', True):
+                                        _extra_formats.append('ASS')
+                                    if task_info.get('danmaku_also_srt', False):
+                                        _extra_formats.append('SRT')
+                                    for _fmt in _extra_formats:
+                                        if str(danmaku_format).upper() == _fmt:
+                                            continue
                                         try:
-                                            _ass_content = task_info['parser'].convert_danmaku_format(danmaku_list, 'ASS')
-                                            if _ass_content:
-                                                with open(f"{_dm_stem}.ass", 'w', encoding='utf-8') as _af:
-                                                    _af.write(_ass_content)
-                                                logger.info(f"任务{task_id}：第{ep_index+1}集同时输出ASS弹幕字幕")
-                                        except Exception as _ae:
-                                            logger.warning(f"任务{task_id}：第{ep_index+1}集ASS弹幕输出失败：{_ae}")
+                                            _extra_content = task_info['parser'].convert_danmaku_format(danmaku_list, _fmt)
+                                            if _extra_content:
+                                                with open(f"{_dm_stem}.{_fmt.lower()}", 'w', encoding='utf-8') as _xf:
+                                                    _xf.write(_extra_content)
+                                                logger.info(f"任务{task_id}：第{ep_index+1}集同时输出{_fmt}弹幕")
+                                        except Exception as _xe:
+                                            logger.warning(f"任务{task_id}：第{ep_index+1}集{_fmt}弹幕输出失败：{_xe}")
                                 else:
                                     logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕格式转换失败")
                             else:
