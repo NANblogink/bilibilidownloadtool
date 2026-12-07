@@ -9659,6 +9659,444 @@ class VideoToolWindow(BaseWindow):
         event.accept()
 
 
+try:
+    from core.danmaku_tool import PLAYER_PRESETS, DANMAKU_FORMATS, load_danmaku_file
+except Exception:
+    try:
+        from danmaku_tool import PLAYER_PRESETS, DANMAKU_FORMATS, load_danmaku_file
+    except Exception:
+        PLAYER_PRESETS = [("其他播放器（通用）", "XML", "通用格式")]
+        DANMAKU_FORMATS = ["XML", "ASS", "SRT", "JSON"]
+
+        def load_danmaku_file(path):
+            raise RuntimeError("弹幕解析模块未加载")
+
+
+class DanmakuToolWindow(BaseWindow):
+    """弹幕工具：本地弹幕文件在 XML / ASS / SRT / JSON 之间互转，并按目标播放器推荐格式。"""
+
+    def __init__(self, config=None, task_manager=None, main_window=None):
+        super().__init__()
+        self.config = config
+        self.task_manager = task_manager
+        self._main_window = main_window
+        self.setWindowTitle("弹幕工具")
+        self.resize(scale(1040), scale(800))
+        self.setAcceptDrops(True)
+
+        try:
+            apply_window_icon(self, self.config)
+        except Exception:
+            pass
+
+        self.files = []
+        self._out_dir = ""
+        self._init_ui()
+        self._on_player_changed(0)
+
+    def _init_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        main_layout.addWidget(self._create_title_bar())
+
+        body_widget = QWidget()
+        body_layout = QHBoxLayout(body_widget)
+        body_layout.setContentsMargins(scale(10), scale(8), scale(10), scale(10))
+        body_layout.setSpacing(scale(10))
+        body_layout.addWidget(self._create_left_panel())
+        body_layout.addWidget(self._create_right_panel(), stretch=1)
+        main_layout.addWidget(body_widget)
+
+    def _create_title_bar(self):
+        title_bar = QWidget()
+        title_bar.setFixedHeight(scale(32))
+        title_bar.setStyleSheet("""
+            QWidget {
+                background-color: #409eff;
+                color: white;
+            }
+        """)
+        title_bar_layout = QHBoxLayout(title_bar)
+        title_bar_layout.setContentsMargins(scale(12), 0, scale(8), 0)
+        title_bar_layout.setSpacing(0)
+
+        title_label = QLabel("弹幕工具")
+        title_label.setStyleSheet(scale_style("font-size: 15px; font-weight: bold; color: white;"))
+        title_bar_layout.addWidget(title_label)
+        title_bar_layout.addStretch()
+
+        minimize_btn = QPushButton("—")
+        minimize_btn.setFixedSize(scale(32), scale(32))
+        minimize_btn.setStyleSheet("""
+            QPushButton { background-color: transparent; border: none; color: white; font-size: 15px; padding: 0; }
+            QPushButton:hover { background-color: rgba(255, 255, 255, 0.2); }
+        """)
+        minimize_btn.clicked.connect(self.showMinimized)
+        title_bar_layout.addWidget(minimize_btn)
+
+        close_btn = QPushButton("×")
+        close_btn.setFixedSize(scale(32), scale(32))
+        close_btn.setStyleSheet("""
+            QPushButton { background-color: transparent; border: none; color: white; font-size: 17px; font-weight: bold; padding: 0; }
+            QPushButton:hover { background-color: #f56c6c; }
+        """)
+        close_btn.clicked.connect(self.close)
+        title_bar_layout.addWidget(close_btn)
+
+        return title_bar
+
+    def _create_left_panel(self):
+        panel = QWidget()
+        panel.setFixedWidth(scale(300))
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scale(8))
+
+        title_label = QLabel("弹幕文件")
+        title_label.setStyleSheet(scale_style("font-size: 15px; font-weight: bold; color: #333; padding: 5px;"))
+        layout.addWidget(title_label)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(scale(5))
+
+        add_btn = QPushButton("添加文件")
+        add_btn.clicked.connect(self._add_files_dialog)
+        add_btn.setStyleSheet(scale_style("""
+            QPushButton { background-color: #409eff; color: white; border: none; border-radius: 0; padding: 6px 12px; font-size: 15px; }
+            QPushButton:hover { background-color: #66b1ff; }
+        """))
+        toolbar.addWidget(add_btn)
+
+        clear_btn = QPushButton("清空")
+        clear_btn.clicked.connect(self._clear_files)
+        clear_btn.setStyleSheet(scale_style("""
+            QPushButton { background-color: #f56c6c; color: white; border: none; border-radius: 0; padding: 6px 12px; font-size: 15px; }
+            QPushButton:hover { background-color: #f78989; }
+        """))
+        toolbar.addWidget(clear_btn)
+
+        layout.addLayout(toolbar)
+
+        self.file_list_widget = QListWidget()
+        self.file_list_widget.setAcceptDrops(True)
+        self.file_list_widget.setSelectionMode(QListWidget.SingleSelection)
+        self.file_list_widget.setStyleSheet(scale_style("""
+            QListWidget {
+                border: 1px solid #dde3ed;
+                border-radius: 0;
+                background-color: white;
+                padding: 5px;
+                font-size: 15px;
+            }
+            QListWidget::item {
+                padding: 6px 8px;
+                border-bottom: 1px solid #f0f0f0;
+                border-radius: 0;
+            }
+            QListWidget::item:selected {
+                background-color: #ecf5ff;
+                color: #409eff;
+            }
+            QListWidget::item:hover {
+                background-color: #f5f7fa;
+            }
+        """))
+        layout.addWidget(self.file_list_widget)
+
+        hint_label = QLabel("拖拽 .xml / .ass / .srt / .json 到此处")
+        hint_label.setAlignment(Qt.AlignCenter)
+        hint_label.setStyleSheet(scale_style("color: #909399; font-size: 15px; padding: 8px;"))
+        layout.addWidget(hint_label)
+
+        return panel
+
+    def _create_right_panel(self):
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(scale(8))
+
+        _group_style = scale_style("""
+            QGroupBox {
+                border: 1px solid #dde3ed;
+                border-radius: 0;
+                margin-top: 12px;
+                padding-top: 10px;
+                font-size: 15px;
+                color: #333;
+                background-color: white;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px;
+                color: #409eff;
+                font-weight: bold;
+            }
+        """)
+
+        player_group = QGroupBox("目标播放器")
+        player_group.setStyleSheet(_group_style)
+        pg = QVBoxLayout(player_group)
+        pg.setSpacing(scale(6))
+        self.player_combo = QComboBox()
+        for name, fmt, tip in PLAYER_PRESETS:
+            self.player_combo.addItem(name, (fmt, tip))
+        self.player_combo.currentIndexChanged.connect(self._on_player_changed)
+        pg.addWidget(self.player_combo)
+        self.player_tip_label = QLabel("")
+        self.player_tip_label.setWordWrap(True)
+        self.player_tip_label.setStyleSheet(scale_style("color: #64748b; font-size: 15px;"))
+        pg.addWidget(self.player_tip_label)
+        layout.addWidget(player_group)
+
+        fmt_group = QGroupBox("输出格式")
+        fmt_group.setStyleSheet(_group_style)
+        fg = QVBoxLayout(fmt_group)
+        fg.setSpacing(scale(6))
+        self.format_combo = QComboBox()
+        for fmt in DANMAKU_FORMATS:
+            self.format_combo.addItem(fmt, fmt)
+        fg.addWidget(self.format_combo)
+        fmt_tip = QLabel("XML = 弹幕源文件；ASS = 带滚动效果的字幕；SRT = 通用字幕；JSON = 结构化数据")
+        fmt_tip.setWordWrap(True)
+        fmt_tip.setStyleSheet(scale_style("color: #64748b; font-size: 15px;"))
+        fg.addWidget(fmt_tip)
+        layout.addWidget(fmt_group)
+
+        out_group = QGroupBox("输出位置")
+        out_group.setStyleSheet(_group_style)
+        og = QVBoxLayout(out_group)
+        og.setSpacing(scale(6))
+        self.out_same_radio = QRadioButton("与原文件同目录")
+        self.out_same_radio.setChecked(True)
+        og.addWidget(self.out_same_radio)
+        dir_row = QHBoxLayout()
+        self.out_custom_radio = QRadioButton("指定目录")
+        dir_row.addWidget(self.out_custom_radio)
+        self.out_dir_btn = QPushButton("选择…")
+        self.out_dir_btn.setStyleSheet(scale_style("""
+            QPushButton { background-color: #f2f6fc; color: #409eff; border: 1px solid #c6dcfb; border-radius: 0; padding: 4px 10px; font-size: 15px; }
+            QPushButton:hover { background-color: #ecf5ff; }
+        """))
+        self.out_dir_btn.clicked.connect(self._choose_out_dir)
+        dir_row.addWidget(self.out_dir_btn)
+        dir_row.addStretch(1)
+        og.addLayout(dir_row)
+        self.out_dir_label = QLabel("未选择目录")
+        self.out_dir_label.setStyleSheet(scale_style("color: #909399; font-size: 14px;"))
+        og.addWidget(self.out_dir_label)
+        self.overwrite_checkbox = QCheckBox("覆盖同名文件（不勾选则自动加序号）")
+        self.overwrite_checkbox.setChecked(True)
+        og.addWidget(self.overwrite_checkbox)
+        layout.addWidget(out_group)
+
+        log_group = QGroupBox("转换日志")
+        log_group.setStyleSheet(_group_style)
+        lg = QVBoxLayout(log_group)
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMinimumHeight(scale(120))
+        self.log_view.setStyleSheet(scale_style("""
+            QTextEdit {
+                border: 1px solid #dde3ed;
+                border-radius: 0;
+                background-color: #fafbfd;
+                font-size: 14px;
+                color: #333;
+                padding: 4px;
+            }
+        """))
+        lg.addWidget(self.log_view)
+        layout.addWidget(log_group, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.open_dir_btn = QPushButton("打开输出目录")
+        self.open_dir_btn.setMinimumHeight(scale(36))
+        self.open_dir_btn.setStyleSheet(scale_style("""
+            QPushButton { background-color: #f2f6fc; color: #409eff; border: 1px solid #c6dcfb; border-radius: 0; padding: 6px 16px; font-size: 15px; }
+            QPushButton:hover { background-color: #ecf5ff; }
+        """))
+        self.open_dir_btn.clicked.connect(self._open_output_dir)
+        btn_row.addWidget(self.open_dir_btn)
+
+        self.start_btn = QPushButton("开始转换")
+        self.start_btn.setMinimumHeight(scale(36))
+        self.start_btn.setStyleSheet(scale_style("""
+            QPushButton { background-color: #409eff; color: white; border: none; border-radius: 0; padding: 6px 22px; font-size: 15px; font-weight: bold; }
+            QPushButton:hover { background-color: #66b1ff; }
+            QPushButton:disabled { background-color: #a0cfff; }
+        """))
+        self.start_btn.clicked.connect(self._start_convert)
+        btn_row.addWidget(self.start_btn)
+        layout.addLayout(btn_row)
+
+        return container
+
+    # ---------- 交互 ----------
+    def _append_log(self, text):
+        try:
+            self.log_view.append(text)
+            self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
+        except Exception:
+            pass
+
+    def _on_player_changed(self, index):
+        data = self.player_combo.itemData(index)
+        if not data:
+            return
+        fmt, tip = data
+        if fmt in DANMAKU_FORMATS:
+            self.format_combo.setCurrentIndex(DANMAKU_FORMATS.index(fmt))
+        self.player_tip_label.setText("推荐格式：%s　%s" % (fmt, tip))
+
+    def _add_files_dialog(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择弹幕文件", "", "弹幕文件 (*.xml *.ass *.srt *.json);;所有文件 (*)")
+        if paths:
+            self._add_paths(paths)
+
+    def _add_paths(self, paths):
+        added = 0
+        allowed = ('.xml', '.ass', '.srt', '.json')
+        for p in paths:
+            try:
+                p = os.path.abspath(p)
+            except Exception:
+                continue
+            if not os.path.isfile(p):
+                continue
+            if os.path.splitext(p)[1].lower() not in allowed:
+                continue
+            if p in self.files:
+                continue
+            self.files.append(p)
+            item = QListWidgetItem(os.path.basename(p))
+            item.setToolTip(p)
+            self.file_list_widget.addItem(item)
+            added += 1
+        if added:
+            self._append_log("已添加 %d 个文件，当前共 %d 个" % (added, len(self.files)))
+
+    def _clear_files(self):
+        self.files = []
+        self.file_list_widget.clear()
+
+    def _choose_out_dir(self):
+        folder = QFileDialog.getExistingDirectory(self, "选择输出目录", self._out_dir or "")
+        if folder:
+            self._out_dir = folder
+            self.out_custom_radio.setChecked(True)
+            self.out_dir_label.setText(folder)
+
+    def _open_output_dir(self):
+        target = ""
+        if self.out_custom_radio.isChecked():
+            target = self._out_dir
+        elif self.files:
+            target = os.path.dirname(self.files[0])
+        if target and os.path.isdir(target):
+            try:
+                os.startfile(target)
+            except Exception:
+                pass
+
+    def _get_parser(self):
+        for obj in (self._main_window, self.task_manager):
+            if obj is None:
+                continue
+            parser = getattr(obj, "parser", None)
+            if parser is not None:
+                return parser
+        try:
+            from parsers.bilibili_parser import BilibiliParser
+        except Exception:
+            try:
+                from bilibili_parser import BilibiliParser
+            except Exception:
+                return None
+        try:
+            return BilibiliParser(self.config)
+        except Exception:
+            return None
+
+    def _convert_one(self, parser, path, fmt, out_dir):
+        items, _src_fmt = load_danmaku_file(path)
+        content = parser.convert_danmaku_format(items, fmt)
+        if not content:
+            raise ValueError("转换没有产出内容")
+        base_dir = out_dir or os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        ext = "." + fmt.lower()
+        target = os.path.join(base_dir, stem + ext)
+        if os.path.abspath(target) == os.path.abspath(path):
+            target = os.path.join(base_dir, stem + "_转换" + ext)
+        if os.path.exists(target) and not self.overwrite_checkbox.isChecked():
+            i = 1
+            while True:
+                cand = os.path.join(base_dir, "%s_%d%s" % (stem, i, ext))
+                if not os.path.exists(cand):
+                    target = cand
+                    break
+                i += 1
+        with open(target, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+        return target
+
+    def _start_convert(self):
+        if not self.files:
+            QMessageBox.information(self, "提示", "请先添加要转换的弹幕文件")
+            return
+        parser = self._get_parser()
+        if parser is None:
+            QMessageBox.warning(self, "提示", "弹幕转换器未就绪，请回到主界面重新打开弹幕工具")
+            return
+        fmt = self.format_combo.currentData() or "XML"
+        out_dir = None
+        if self.out_custom_radio.isChecked():
+            if not self._out_dir or not os.path.isdir(self._out_dir):
+                QMessageBox.information(self, "提示", "请先选择输出目录")
+                return
+            out_dir = self._out_dir
+
+        self.start_btn.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        ok = fail = 0
+        try:
+            for path in list(self.files):
+                try:
+                    target = self._convert_one(parser, path, fmt, out_dir)
+                    self._append_log("[成功] %s → %s" % (os.path.basename(path), os.path.basename(target)))
+                    ok += 1
+                except Exception as e:
+                    self._append_log("[失败] %s：%s" % (os.path.basename(path), e))
+                    fail += 1
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.start_btn.setEnabled(True)
+        self._append_log("转换结束：成功 %d 个，失败 %d 个（目标格式 %s）" % (ok, fail, fmt))
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            paths = [u.toLocalFile() for u in event.mimeData().urls()]
+            if paths:
+                self._add_paths(paths)
+            event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
+
+
 class SignalEmitter(QObject):
     parse_start = pyqtSignal(str, bool, int, str)
     parse_finished = pyqtSignal(dict)
@@ -11404,9 +11842,14 @@ class DanmakuSelectionDialog(QDialog):
         screen = QApplication.primaryScreen()
         if screen:
             sg = screen.availableGeometry()
-            self.setMinimumSize(max(scale(500), int(sg.width() * 0.3)), max(scale(350), int(sg.height() * 0.3)))
+            _dlg_w = max(scale(1000), int(sg.width() * 0.55))
+            _dlg_h = max(scale(700), int(sg.height() * 0.78))
+            _dlg_w = min(_dlg_w, sg.width() - scale(40))
+            _dlg_h = min(_dlg_h, sg.height() - scale(60))
         else:
-            self.setMinimumSize(scale(500), scale(350))
+            _dlg_w, _dlg_h = scale(1000), scale(700)
+        self.setMinimumSize(_dlg_w, _dlg_h)
+        self.resize(_dlg_w, _dlg_h)
         
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         make_resizable(self)
@@ -11419,31 +11862,32 @@ class DanmakuSelectionDialog(QDialog):
         
         custom_style = get_base_style() + scale_style("""
             QDialog {
-                border: 2px solid #409eff;
+                border: none;
                 border-radius: 0;
                 background-color: white;
-                border: 1px solid #e6eaf2;
             }
             QListWidget {
-                border: none;
-                background-color: #f8fafc;
+                border: 1px solid #dbe4f0;
+                background-color: #ffffff;
+                outline: none;
             }
             QListWidget::item {
-                padding: 12px;
-                border-bottom: 1px solid #e6eaf2;
+                padding: 0px;
+                min-height: 0px;
+                border-bottom: 1px solid #eef2f8;
             }
             QListWidget::item:hover {
-                background-color: #e6f7ff;
+                background-color: #f7faff;
             }
             QListWidget::item:selected {
-                background-color: #bae6fd;
-                color: #0284c7;
+                background-color: #eef5ff;
+                color: #2563eb;
             }
         """)
         self.setStyleSheet(custom_style)
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(scale(0), scale(0), scale(0), scale(0))
+        main_layout.setContentsMargins(scale(2), scale(2), scale(2), scale(2))
         main_layout.setSpacing(scale(0))
         
         title_bar = QWidget()
@@ -11559,6 +12003,19 @@ class DanmakuSelectionDialog(QDialog):
         
         main_layout.addWidget(content_widget)
     
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        try:
+            painter = QPainter(self)
+            pen = QPen(QColor("#409eff"))
+            pen.setWidth(2)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(1, 1, self.width() - 3, self.height() - 3)
+            painter.end()
+        except Exception:
+            pass
+
     def _format_time(self, seconds):
         minutes = int(seconds // 60)
         seconds = int(seconds % 60)
@@ -11662,9 +12119,9 @@ class DanmakuSelectionDialog(QDialog):
     def _add_danmaku_item(self, original_index, danmaku):
         item = QListWidgetItem()
         widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(scale(12), scale(12), scale(12), scale(12))
-        layout.setSpacing(scale(8))
+        row_layout = QHBoxLayout(widget)
+        row_layout.setContentsMargins(scale(10), scale(8), scale(12), scale(8))
+        row_layout.setSpacing(scale(8))
         
         mode_map = {
             1: "滚动弹幕",
@@ -11680,15 +12137,10 @@ class DanmakuSelectionDialog(QDialog):
         content = danmaku.get('content', '无内容')
         time_str = self._format_time(danmaku.get('progress', 0) / 1000)
         
-        content_label = QLabel(f"{time_str} - {content}")
-        content_label.setStyleSheet(scale_style("font-size: 15px; color: #333333;"))
-        content_label.setWordWrap(True)
-        
-        color = danmaku.get('color', 16777215)
-        color_hex = f"#{color:06x}"
-
         checkbox = QCheckBox()
         checkbox.setChecked(original_index in self.selected_indices)
+        checkbox.setFixedWidth(scale(24))
+        checkbox.setCursor(Qt.PointingHandCursor)
 
         def on_checkbox_state_changed(state, idx=original_index):
             if state == Qt.Checked:
@@ -11698,6 +12150,19 @@ class DanmakuSelectionDialog(QDialog):
                     self.selected_indices.remove(idx)
 
         checkbox.stateChanged.connect(on_checkbox_state_changed)
+        row_layout.addWidget(checkbox, 0, Qt.AlignTop)
+
+        text_layout = QVBoxLayout()
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(scale(4))
+
+        content_label = QLabel(f"{time_str} - {content}")
+        content_label.setStyleSheet(scale_style("font-size: 15px; color: #333333;"))
+        content_label.setWordWrap(True)
+        text_layout.addWidget(content_label)
+
+        color = danmaku.get('color', 16777215)
+        color_hex = f"#{color:06x}"
 
         info_layout = QHBoxLayout()
         info_label = QLabel(f"模式: {mode_text} | 字体大小: {danmaku.get('fontsize', 25)} | 颜色: {color_hex}")
@@ -11707,12 +12172,11 @@ class DanmakuSelectionDialog(QDialog):
         color_widget.setFixedSize(scale(20), scale(20))
         color_widget.setStyleSheet(f"background-color: {color_hex}; border: {scale(1)}px solid black; border-radius: 0;")
 
-        info_layout.addWidget(checkbox)
         info_layout.addWidget(info_label, stretch=1)
         info_layout.addWidget(color_widget)
+        text_layout.addLayout(info_layout)
 
-        layout.addWidget(content_label)
-        layout.addLayout(info_layout)
+        row_layout.addLayout(text_layout, 1)
 
         def on_widget_clicked(event, cb=checkbox):
             cb.setChecked(not cb.isChecked())
@@ -11723,7 +12187,7 @@ class DanmakuSelectionDialog(QDialog):
 
         self.danmaku_list.addItem(item)
         size_hint = widget.sizeHint()
-        min_height = max(size_hint.height(), scale(80))
+        min_height = max(size_hint.height(), scale(64))
         size_hint.setHeight(min_height)
         item.setSizeHint(size_hint)
         self.danmaku_list.setItemWidget(item, widget)
@@ -22967,6 +23431,12 @@ class BilibiliDownloader(BaseWindow):
         self.video_tool_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.video_tool_btn.clicked.connect(self.open_video_tool)
 
+        self.danmaku_tool_btn = _mark(QPushButton("弹幕工具"), "ghost")
+        self.danmaku_tool_btn.setMinimumHeight(scale(42))
+        self.danmaku_tool_btn.setMinimumWidth(scale(80))
+        self.danmaku_tool_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.danmaku_tool_btn.clicked.connect(self.open_danmaku_tool)
+
         self.settings_btn = _mark(QPushButton("设置"), "ghost")
         self.settings_btn.setMinimumHeight(scale(42))
         self.settings_btn.setMinimumWidth(scale(50))
@@ -22980,6 +23450,7 @@ class BilibiliDownloader(BaseWindow):
         btn_layout.addWidget(self.cancel_btn)
         btn_layout.addWidget(self.task_manager_btn)
         btn_layout.addWidget(self.video_tool_btn)
+        btn_layout.addWidget(self.danmaku_tool_btn)
         btn_layout.addWidget(self.settings_btn)
         content_layout.addLayout(btn_layout)
 
@@ -24929,6 +25400,12 @@ class BilibiliDownloader(BaseWindow):
         self.video_tool_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.video_tool_btn.clicked.connect(self.open_video_tool)
 
+        self.danmaku_tool_btn = _mark(QPushButton("弹幕工具"), "ghost")
+        self.danmaku_tool_btn.setMinimumHeight(scale(42))
+        self.danmaku_tool_btn.setMinimumWidth(scale(80))
+        self.danmaku_tool_btn.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.danmaku_tool_btn.clicked.connect(self.open_danmaku_tool)
+
         self.settings_btn = _mark(QPushButton("设置"), "ghost")
         self.settings_btn.setMinimumHeight(scale(42))
         self.settings_btn.setMinimumWidth(scale(50))
@@ -24943,6 +25420,7 @@ class BilibiliDownloader(BaseWindow):
         btn_layout.addSpacing(scale(6))
         btn_layout.addWidget(self.task_manager_btn)
         btn_layout.addWidget(self.video_tool_btn)
+        btn_layout.addWidget(self.danmaku_tool_btn)
         btn_layout.addWidget(self.settings_btn)
         _bar.addLayout(btn_layout)
 
@@ -26356,8 +26834,6 @@ class BilibiliDownloader(BaseWindow):
                 "task_id": task_id,
                 "download_danmaku": download_danmaku,
                 "danmaku_format": danmaku_format,
-                "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
-                "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
                 "download_video": download_video,
                 "download_audio": download_audio,
                 "download_cover": download_cover,
@@ -30794,8 +31270,6 @@ class BilibiliDownloader(BaseWindow):
             "task_id": task_id,
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
-            "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
-            "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -31027,8 +31501,6 @@ class BilibiliDownloader(BaseWindow):
             "task_id": task_id,
             "download_danmaku": download_danmaku,
             "danmaku_format": danmaku_format,
-            "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
-            "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
             "download_video": download_video,
             "download_cover": download_cover,
             "download_subtitle": download_subtitle,
@@ -33558,8 +34030,6 @@ class BilibiliDownloader(BaseWindow):
                         "download_content_type": content_type,
                         "download_danmaku": download_danmaku,
                         "danmaku_format": danmaku_format,
-                        "danmaku_also_ass": self.config.get_app_setting("danmaku_also_ass", True) if hasattr(self, "config") and self.config else True,
-                        "danmaku_also_srt": self.config.get_app_setting("danmaku_also_srt", False) if hasattr(self, "config") and self.config else False,
                         "download_video": content_type in (0, 2),
                         "video_format": video_format,
                         "audio_format": audio_format,
@@ -34485,6 +34955,18 @@ class BilibiliDownloader(BaseWindow):
         except Exception as e:
             logger.error(f"打开视频工具失败：{e}")
             self.show_notification(f"打开视频工具失败：{e}", "error")
+
+    def open_danmaku_tool(self):
+        try:
+            if not hasattr(self, '_danmaku_tool_window') or self._danmaku_tool_window is None:
+                from ui import DanmakuToolWindow
+                self._danmaku_tool_window = DanmakuToolWindow(config=self.config, task_manager=self.task_manager, main_window=self)
+            self._danmaku_tool_window.show()
+            self._danmaku_tool_window.raise_()
+            self._danmaku_tool_window.activateWindow()
+        except Exception as e:
+            logger.error(f"打开弹幕工具失败：{e}")
+            self.show_notification(f"打开弹幕工具失败：{e}", "error")
 
     def on_login_click(self, event):
         if not hasattr(self, 'parser') or not self.parser:
@@ -37665,16 +38147,6 @@ class BilibiliDownloader(BaseWindow):
         danmaku_format_layout.addWidget(danmaku_format_combo, stretch=1)
         download_layout.addLayout(danmaku_format_layout)
 
-        danmaku_also_ass_checkbox = QCheckBox("下载 XML 弹幕时同时输出同名 ASS 字幕（播放器可直接加载）")
-        _fit_button_height(danmaku_also_ass_checkbox, extra=20)
-        danmaku_also_ass_checkbox.setChecked(bool(self.config.get_app_setting("danmaku_also_ass", True)))
-        download_layout.addWidget(danmaku_also_ass_checkbox)
-
-        danmaku_also_srt_checkbox = QCheckBox("同时输出同名 SRT 字幕（老旧播放器、电视盒子兼容）")
-        _fit_button_height(danmaku_also_srt_checkbox, extra=20)
-        danmaku_also_srt_checkbox.setChecked(bool(self.config.get_app_setting("danmaku_also_srt", False)))
-        download_layout.addWidget(danmaku_also_srt_checkbox)
-        
         
         network_group = QGroupBox("网络设置")
         network_layout = QVBoxLayout(network_group)
@@ -39371,8 +39843,6 @@ class BilibiliDownloader(BaseWindow):
             self.config.set_app_setting("video_process_mode", video_process_mode_combo.currentData())
             self.config.set_app_setting("audio_quality", audio_quality_combo.currentData())
             self.config.set_app_setting("danmaku_output_format", danmaku_format_combo.currentData())
-            self.config.set_app_setting("danmaku_also_ass", danmaku_also_ass_checkbox.isChecked())
-            self.config.set_app_setting("danmaku_also_srt", danmaku_also_srt_checkbox.isChecked())
             
             self.config.set_app_setting("network_timeout", timeout_spin.currentData())
             self.config.set_app_setting("max_retry", retry_spin.currentData())
