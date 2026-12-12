@@ -101,6 +101,8 @@ class RecordingTrayManager(QObject):
         self.tray_menu = QMenu()
         self._rebuild_menu()
         self.tray_icon.setContextMenu(self.tray_menu)
+        # 菜单收起后再刷新，避免展开期间重建导致菜单项在鼠标下移位
+        self.tray_menu.aboutToHide.connect(lambda: QTimer.singleShot(0, self._rebuild_menu))
 
         self.tray_icon.activated.connect(self._on_tray_activated)
 
@@ -162,7 +164,9 @@ class RecordingTrayManager(QObject):
         if paused:
             parts.append(f"{paused}个暂停")
         self.tray_icon.setToolTip(f"录播工具 - {'、'.join(parts)}")
-        self._rebuild_menu()
+        # 菜单展开时重建会让菜单项在鼠标下移位（点“打开文件夹”可能落到“停止”上）
+        if self.tray_menu and not self.tray_menu.isVisible():
+            self._rebuild_menu()
         if self._panel and not self._panel.isHidden():
             self._panel.refresh()
 

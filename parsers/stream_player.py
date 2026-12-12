@@ -685,7 +685,8 @@ class StreamPlayerDialog(QDialog):
 
         if initial_url:
             self.url_input.setText(initial_url)
-            QTimer.singleShot(500, lambda: self._do_play())
+            # 播放统一由 ui.open_stream_player 调 play_url() 触发，这里不再排定时器，
+            # 否则会和外部调用各启一次，出现“启动(重试0)”连续两条日志与双份拉流
 
     def _setup_win(self):
         self.setWindowTitle("流媒体播放器")
