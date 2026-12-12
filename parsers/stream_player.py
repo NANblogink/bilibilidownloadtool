@@ -1726,8 +1726,10 @@ end)
 
     def closeEvent(self, event):
         self._stop_play()
+        # 录制/下载在独立线程里跑，关闭播放器窗口不打断；
+        # 要停止请用托盘「录播工具」或等录制结束后再关闭。
         if self.download_thread and self.download_thread.isRunning():
-            self.download_thread.stop()
+            logger.info("[播放器] 窗口关闭，后台录制继续")
         event.accept()
 
     def cleanup(self):

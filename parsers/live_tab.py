@@ -92,9 +92,11 @@ class LiveRecordThread(QThread):
         self.content_type = content_type
         self._stop_flag = False
         self._pause_flag = False
-        self._paused_elapsed = 0
+        self._segment_media = 0.0
+        self._total_media = 0.0
         self._retry_count = 0
-        self._max_retries = 5
+        self._max_retries = 20
+        self._empty_segments = 0
         self.process = None
         self.start_time = 0
         self._segment_count = 0
@@ -118,21 +120,45 @@ class LiveRecordThread(QThread):
                 continue
 
             temp_path = f"{base}_temp_{self._segment_count:03d}.ts"
-            url_expired = self._record_segment(ffmpeg_path, current_url, temp_path)
+            self._segment_media = 0.0
+            reason = self._record_segment(ffmpeg_path, current_url, temp_path)
+
+            self._total_media += self._segment_media
+            seg_media = self._segment_media
+            self._segment_media = 0.0
+
+            seg_size = self._merge_temp(temp_path)
 
             if self._stop_flag:
-                self._merge_temp(temp_path)
                 break
 
             if self._pause_flag:
-                self._merge_temp(temp_path)
                 continue
 
-            self._merge_temp(temp_path)
-
-            if not url_expired:
+            # 达到设定时长，正常结束
+            if self.duration > 0 and self._total_media >= self.duration:
+                logger.info(f"[录制] 已达到设定时长 {self.duration} 秒，结束录制")
                 break
 
+            # 连续拿到空分段，说明直播已不可用，避免无限空转
+            if seg_size > 0:
+                self._empty_segments = 0
+            else:
+                self._empty_segments += 1
+                if self._empty_segments >= 2:
+                    logger.warning("[录制] 连续两段没有数据，直播可能已结束，停止录制")
+                    self.status_changed.emit("直播已结束或无数据，录制停止")
+                    break
+
+            if reason == 'stop':
+                break
+
+            # 长时间稳定的分段不计入重连次数，避免长直播被误判
+            if seg_media >= 60:
+                self._retry_count = 0
+
+            # 不管是 URL 失效还是 ffmpeg 意外退出，都刷新地址后继续录
+            logger.info(f"[录制] 分段结束（{reason}），刷新地址并重连")
             new_url = self._handle_retry(current_url)
             if new_url is None:
                 break
@@ -140,17 +166,22 @@ class LiveRecordThread(QThread):
             self._segment_count += 1
 
         if self._stop_flag:
+            logger.info("[录制] 收到停止请求，正在收尾")
             self.status_changed.emit("录制已停止")
 
         self._remux_to_target()
         self.record_finished.emit(True, f"录制结束: {self.output_path}")
 
     def _record_segment(self, ffmpeg_path, stream_url, output_path):
-        """录制一个分段到临时 .ts 文件，返回是否URL过期"""
+        """录制一个分段到临时 .ts 文件。
+
+        返回分段结束原因：'stop' 停止/暂停、'url' URL 失效（403/404）、
+        'eof' ffmpeg 自行退出（断流/直播结束/读超时）、'stall' 长时间无输出、'error' 异常。
+        """
         try:
             cmd = [ffmpeg_path, '-y',
-                   '-rw_timeout', '10000000',
-                   '-timeout', '10000000']
+                   '-rw_timeout', '20000000',
+                   '-timeout', '20000000']
 
             if self.format_type == "hls":
                 cmd += ['-protocol_whitelist', 'concat,file,http,https,tcp,tls,crypto',
@@ -161,12 +192,15 @@ class LiveRecordThread(QThread):
                         '-reconnect_streamed', '1',
                         '-reconnect_delay_max', '5']
             else:
-                cmd += ['-i', stream_url]
+                cmd += ['-reconnect', '1',
+                        '-reconnect_streamed', '1',
+                        '-reconnect_delay_max', '5',
+                        '-i', stream_url]
 
             if self.duration > 0:
-                remaining = self.duration - self._paused_elapsed
+                remaining = self.duration - self._total_media
                 if remaining <= 0:
-                    return False
+                    return 'eof'
                 cmd += ['-t', str(int(remaining))]
 
             cmd += ['-c', 'copy',
@@ -197,6 +231,7 @@ class LiveRecordThread(QThread):
             t.start()
 
             url_expired = False
+            stalled = False
             expired_at = None
             last_output = time.time()
 
@@ -213,22 +248,31 @@ class LiveRecordThread(QThread):
                     if not line_text:
                         continue
 
-                    time_match = re.search(r'time=(\d+):(\d+):(\d+\.?\d*)', line_text)
-                    if time_match:
-                        h, m, s = time_match.groups()
-                        total_sec = float(h) * 3600 + float(m) * 60 + float(s)
-                        ih, im, isec = int(float(h)), int(float(m)), float(s)
-                        time_str = f"{ih:02d}:{im:02d}:{isec:05.2f}"
-                        self._paused_elapsed = int(total_sec)
-                        self.progress_updated.emit(int(total_sec), time_str)
+                    # ffmpeg 进度行里带码率等数字（如 bitrate=1404.3 中含 404），
+                    # 不能拿整行做关键字匹配：先解析时间，再跳过错误判断。
+                    is_stats = ('frame=' in line_text and 'time=' in line_text) \
+                        or ('size=' in line_text and 'time=' in line_text)
+                    if is_stats:
+                        time_match = re.search(r'time=(\d+):(\d+):(\d+\.?\d*)', line_text)
+                        if time_match:
+                            h, m, s = time_match.groups()
+                            seg_sec = float(h) * 3600 + float(m) * 60 + float(s)
+                            self._segment_media = seg_sec
+                            total_sec = self._total_media + seg_sec
+                            ih = int(total_sec // 3600)
+                            im = int((total_sec % 3600) // 60)
+                            time_str = f"{ih:02d}:{im:02d}:{total_sec % 60:05.2f}"
+                            self.progress_updated.emit(int(total_sec), time_str)
+                        continue
 
                     low = line_text.lower()
-                    if any(kw in low for kw in ['404', 'not found', 'server returned 404']):
+                    if re.search(r'http error (403|404)|server returned (403|404)|'
+                                 r'403 forbidden|404 not found|failed to open|no such file', low):
                         url_expired = True
                         if expired_at is None:
                             expired_at = time.time()
-                        logger.warning(f"[录制] URL过期: {line_text}")
-                    if 'error' in low or 'failed' in low:
+                        logger.warning(f"[录制] URL失效: {line_text}")
+                    elif 'error' in low or 'failed' in low:
                         logger.warning(f"ffmpeg: {line_text}")
 
                 except queue.Empty:
@@ -237,16 +281,23 @@ class LiveRecordThread(QThread):
                     if url_expired and expired_at and (time.time() - expired_at > 6):
                         break
                     if time.time() - last_output > 30:
-                        logger.warning("[录制] 30秒无输出")
+                        logger.warning("[录制] 30秒无输出，准备重连")
+                        stalled = True
                         break
 
             self._graceful_stop()
-            return url_expired
+            if self._stop_flag or self._pause_flag:
+                return 'stop'
+            if url_expired:
+                return 'url'
+            if stalled:
+                return 'stall'
+            return 'eof'
 
         except Exception as e:
             logger.warning(f"[录制] 分段异常: {e}")
             self._kill_process()
-            return False
+            return 'error'
 
     def _graceful_stop(self):
         """发送 q 让 ffmpeg 优雅退出，保证 .ts 文件完整"""
@@ -290,16 +341,17 @@ class LiveRecordThread(QThread):
             logger.warning(f"终止进程失败: {e}")
 
     def _merge_temp(self, temp_path):
-        """将临时 .ts 二进制追加到主 .ts 文件"""
+        """将临时 .ts 二进制追加到主 .ts 文件，返回本段的有效字节数"""
         if not os.path.exists(temp_path) or os.path.getsize(temp_path) < 1024:
             try:
                 if os.path.exists(temp_path):
                     os.remove(temp_path)
             except Exception:
                 pass
-            return
+            return 0
 
         try:
+            seg_size = os.path.getsize(temp_path)
             if not os.path.exists(self.ts_path):
                 os.rename(temp_path, self.ts_path)
             else:
@@ -314,8 +366,10 @@ class LiveRecordThread(QThread):
                 os.remove(temp_path)
             logger.info(f"[录制] 已合并分段到 {self.ts_path} "
                         f"(总大小: {os.path.getsize(self.ts_path)//1024}KB)")
+            return seg_size
         except Exception as e:
             logger.warning(f"[录制] 合并临时文件失败: {e}")
+            return 0
 
     def _remux_to_target(self):
         """最终将 .ts 重封装/提取为用户选择的格式"""
@@ -352,17 +406,19 @@ class LiveRecordThread(QThread):
             logger.warning(f"[录制] 重封装失败: {e}")
 
     def _handle_retry(self, current_url):
-        """URL过期重试，返回新URL或None"""
+        """直播流中断后刷新地址，返回新URL；刷新失败返回None结束录制"""
         if not self.url_refresher:
-            self.status_changed.emit("直播流中断，未配置URL刷新")
+            logger.warning("[录制] 直播流中断，且未配置URL刷新，结束录制")
+            self.status_changed.emit("直播流中断，录制结束")
             return None
         if self._retry_count >= self._max_retries:
-            self.status_changed.emit("超过最大重试次数")
+            logger.warning(f"[录制] 已重连 {self._retry_count} 次仍未恢复，结束录制")
+            self.status_changed.emit("多次重连失败，录制结束")
             return None
 
         self._retry_count += 1
         self.status_changed.emit(
-            f"URL可能过期，正在刷新 ({self._retry_count}/{self._max_retries})...")
+            f"直播流中断，正在重连 ({self._retry_count}/{self._max_retries})...")
 
         new_url = None
         for _ in range(3):
@@ -378,10 +434,10 @@ class LiveRecordThread(QThread):
             logger.info("[录制] 已获取新URL，继续录制")
             self.status_changed.emit("已获取新URL，继续录制...")
             return new_url
-        else:
-            self.status_changed.emit("刷新URL失败，5秒后重试...")
-            time.sleep(5)
-            return current_url
+
+        logger.warning("[录制] 刷新直播流地址失败（可能已下播），结束录制")
+        self.status_changed.emit("刷新URL失败，录制结束")
+        return None
 
     def _do_pause(self):
         self.status_changed.emit("暂停录制中...")
