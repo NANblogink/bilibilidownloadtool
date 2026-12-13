@@ -1704,9 +1704,9 @@ end)
             else:
                 self._cleanup_tray_session()
             # 会话等 record_finished 回调里再移除：这里正处在托盘菜单的
-            # 点击动作中，立刻清空菜单会让原生菜单卡住、窗口点不动
-            self.dl_btn.setEnabled(True)
-            self.dl_bar.setRange(0, 100)
+            # 点击动作中，立刻清空菜单会让原生菜单卡住、窗口点不动；
+            # 按钮也等收尾完成后再恢复，避免旧线程收尾时误删新会话
+            self.status_label.setText("正在停止录制，等待文件收尾...")
 
     def handle_tray_pause(self, session_id):
         """托盘请求暂停录制"""
