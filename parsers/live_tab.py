@@ -198,6 +198,14 @@ class LiveRecordThread(QThread):
             self.record_finished.emit(
                 False, "录制结束，但重封装失败，分段文件已保留在保存目录")
 
+    def _emit_progress(self, seg_sec):
+        self._segment_media = seg_sec
+        total_sec = self._total_media + seg_sec
+        ih = int(total_sec // 3600)
+        im = int((total_sec % 3600) // 60)
+        time_str = f"{ih:02d}:{im:02d}:{total_sec % 60:05.2f}"
+        self.progress_updated.emit(int(total_sec), time_str)
+
     def _record_segment(self, ffmpeg_path, stream_url, output_path):
         """录制一个分段到临时 .ts 文件。
 
@@ -206,6 +214,7 @@ class LiveRecordThread(QThread):
         """
         try:
             cmd = [ffmpeg_path, '-y',
+                   '-progress', 'pipe:1', '-nostats',
                    '-rw_timeout', '20000000',
                    '-timeout', '20000000',
                    '-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -264,6 +273,8 @@ class LiveRecordThread(QThread):
             stalled = False
             expired_at = None
             last_output = time.time()
+            last_size_check = 0.0
+            last_size = 0
 
             while True:
                 try:
@@ -278,6 +289,23 @@ class LiveRecordThread(QThread):
                     if not line_text:
                         continue
 
+                    # -progress pipe:1 的结构化进度，每 0.5 秒一行，
+                    # 不依赖 ffmpeg 的 \r 刷新，管道里也能及时读到
+                    if line_text.startswith(('out_time_ms=', 'out_time_us=', 'out_time=')):
+                        val = line_text.split('=', 1)[1].strip()
+                        seg_sec = None
+                        if line_text.startswith('out_time=') and ':' in val:
+                            try:
+                                h, m, s = val.split(':')
+                                seg_sec = int(h) * 3600 + int(m) * 60 + float(s)
+                            except Exception:
+                                seg_sec = None
+                        elif val.isdigit():
+                            seg_sec = int(val) / 1_000_000.0
+                        if seg_sec is not None:
+                            self._emit_progress(seg_sec)
+                        continue
+
                     # ffmpeg 进度行里带码率等数字（如 bitrate=1404.3 中含 404），
                     # 不能拿整行做关键字匹配：先解析时间，再跳过错误判断。
                     is_stats = ('frame=' in line_text and 'time=' in line_text) \
@@ -286,13 +314,7 @@ class LiveRecordThread(QThread):
                         time_match = re.search(r'time=(\d+):(\d+):(\d+\.?\d*)', line_text)
                         if time_match:
                             h, m, s = time_match.groups()
-                            seg_sec = float(h) * 3600 + float(m) * 60 + float(s)
-                            self._segment_media = seg_sec
-                            total_sec = self._total_media + seg_sec
-                            ih = int(total_sec // 3600)
-                            im = int((total_sec % 3600) // 60)
-                            time_str = f"{ih:02d}:{im:02d}:{total_sec % 60:05.2f}"
-                            self.progress_updated.emit(int(total_sec), time_str)
+                            self._emit_progress(float(h) * 3600 + float(m) * 60 + float(s))
                         continue
 
                     low = line_text.lower()
@@ -310,7 +332,18 @@ class LiveRecordThread(QThread):
                         break
                     if url_expired and expired_at and (time.time() - expired_at > 6):
                         break
-                    if time.time() - last_output > 30:
+                    now = time.time()
+                    # 兜底：不管 ffmpeg 打没打进度，只要分段文件还在长就不算卡住
+                    if now - last_size_check >= 2:
+                        last_size_check = now
+                        try:
+                            cur_size = os.path.getsize(output_path)
+                            if cur_size > last_size:
+                                last_size = cur_size
+                                last_output = now
+                        except OSError:
+                            pass
+                    if now - last_output > 30:
                         logger.warning("[录制] 30秒无输出，准备重连")
                         stalled = True
                         break
