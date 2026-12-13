@@ -1701,7 +1701,10 @@ end)
         if getattr(self, '_recording_session_id', None) == session_id:
             if self.download_thread and self.download_thread.isRunning():
                 self.download_thread.stop()
-            self._cleanup_tray_session()
+            else:
+                self._cleanup_tray_session()
+            # 会话等 record_finished 回调里再移除：这里正处在托盘菜单的
+            # 点击动作中，立刻清空菜单会让原生菜单卡住、窗口点不动
             self.dl_btn.setEnabled(True)
             self.dl_bar.setRange(0, 100)
 

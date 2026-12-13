@@ -73,15 +73,35 @@ def _find_ffmpeg():
     return found
 
 
+def _pick_record_stream(urls, format_type):
+    """选择录制流：同画质优先 AVC(H.264)，兼容性最好；
+    HLS 只取 ts/fmp4，FLV 只取 flv，取不到再退回全部。"""
+    if not urls:
+        return None
+    if format_type == "flv":
+        pool = [u for u in urls if u.get("format") == "flv"]
+    else:
+        pool = [u for u in urls if u.get("format") in ("ts", "fmp4")]
+    if not pool:
+        pool = list(urls)
+    # 先保住请求到的最高画质，再在同画质里优先 AVC
+    qns = [u.get("qn") or 0 for u in pool]
+    max_qn = max(qns) if qns else 0
+    if max_qn:
+        pool = [u for u in pool if (u.get("qn") or 0) == max_qn]
+    avc = [u for u in pool if (u.get("codec") or "").lower() == "avc"]
+    return (avc or pool)[0]
+
+
 class LiveRecordThread(QThread):
-    """直播持续录制：每段写临时 .ts，完成后二进制追加到主文件，最终转 mp4"""
+    """直播持续录制：每段写独立 .ts，结束后用 concat 解复用器拼接并转 mp4"""
     status_changed = pyqtSignal(str)
     progress_updated = pyqtSignal(int, str)
     record_finished = pyqtSignal(bool, str)
     error_occurred = pyqtSignal(str)
 
     def __init__(self, stream_url, output_path, format_type="hls", duration=0,
-                 url_refresher=None, room_id="", content_type=0):
+                 url_refresher=None, room_id="", content_type=0, is_hevc=False):
         super().__init__()
         self.stream_url = stream_url
         self.output_path = output_path
@@ -90,6 +110,7 @@ class LiveRecordThread(QThread):
         self.url_refresher = url_refresher
         self.room_id = room_id
         self.content_type = content_type
+        self._is_hevc = bool(is_hevc)
         self._stop_flag = False
         self._pause_flag = False
         self._segment_media = 0.0
@@ -100,6 +121,7 @@ class LiveRecordThread(QThread):
         self.process = None
         self.start_time = 0
         self._segment_count = 0
+        self._part_paths = []
 
     def run(self):
         ffmpeg_path = _find_ffmpeg()
@@ -108,7 +130,6 @@ class LiveRecordThread(QThread):
             return
 
         base, ext = os.path.splitext(self.output_path)
-        self.ts_path = f"{base}.ts"
         current_url = self.stream_url
         self.start_time = time.time()
 
@@ -119,7 +140,7 @@ class LiveRecordThread(QThread):
                     break
                 continue
 
-            temp_path = f"{base}_temp_{self._segment_count:03d}.ts"
+            temp_path = f"{base}_part_{self._segment_count:03d}.ts"
             self._segment_media = 0.0
             reason = self._record_segment(ffmpeg_path, current_url, temp_path)
 
@@ -127,7 +148,7 @@ class LiveRecordThread(QThread):
             seg_media = self._segment_media
             self._segment_media = 0.0
 
-            seg_size = self._merge_temp(temp_path)
+            seg_size = self._keep_part(temp_path)
 
             if self._stop_flag:
                 break
@@ -170,7 +191,12 @@ class LiveRecordThread(QThread):
             self.status_changed.emit("录制已停止")
 
         self._remux_to_target()
-        self.record_finished.emit(True, f"录制结束: {self.output_path}")
+        ok = os.path.exists(self.output_path) and os.path.getsize(self.output_path) > 1024
+        if ok:
+            self.record_finished.emit(True, f"录制结束: {self.output_path}")
+        else:
+            self.record_finished.emit(
+                False, "录制结束，但重封装失败，分段文件已保留在保存目录")
 
     def _record_segment(self, ffmpeg_path, stream_url, output_path):
         """录制一个分段到临时 .ts 文件。
@@ -181,7 +207,11 @@ class LiveRecordThread(QThread):
         try:
             cmd = [ffmpeg_path, '-y',
                    '-rw_timeout', '20000000',
-                   '-timeout', '20000000']
+                   '-timeout', '20000000',
+                   '-user_agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                                  'AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+                   '-headers', 'Referer: https://live.bilibili.com/\r\n'
+                               'Origin: https://live.bilibili.com\r\n']
 
             if self.format_type == "hls":
                 cmd += ['-protocol_whitelist', 'concat,file,http,https,tcp,tls,crypto',
@@ -340,8 +370,13 @@ class LiveRecordThread(QThread):
         except Exception as e:
             logger.warning(f"终止进程失败: {e}")
 
-    def _merge_temp(self, temp_path):
-        """将临时 .ts 二进制追加到主 .ts 文件，返回本段的有效字节数"""
+    def _keep_part(self, temp_path):
+        """保留本段临时文件，录制结束后用 concat 解复用器统一拼接。
+
+        不再边录边把 .ts 二进制追加到主文件：每次 ffmpeg 重新起进程时
+        视频 PTS 都会从接近 0 重新开始，硬拼出来的文件在部分播放器里
+        会“画面停在开头的几秒、声音继续走”。
+        """
         if not os.path.exists(temp_path) or os.path.getsize(temp_path) < 1024:
             try:
                 if os.path.exists(temp_path):
@@ -352,55 +387,79 @@ class LiveRecordThread(QThread):
 
         try:
             seg_size = os.path.getsize(temp_path)
-            if not os.path.exists(self.ts_path):
-                os.rename(temp_path, self.ts_path)
-            else:
-                _MERGE_BUF = 4 * 1024 * 1024
-                with open(self.ts_path, 'ab') as main_f:
-                    with open(temp_path, 'rb') as temp_f:
-                        while True:
-                            chunk = temp_f.read(_MERGE_BUF)
-                            if not chunk:
-                                break
-                            main_f.write(chunk)
-                os.remove(temp_path)
-            logger.info(f"[录制] 已合并分段到 {self.ts_path} "
-                        f"(总大小: {os.path.getsize(self.ts_path)//1024}KB)")
+            self._part_paths.append(temp_path)
+            logger.info(f"[录制] 分段 {len(self._part_paths) - 1} 已保存: {temp_path} "
+                        f"({seg_size//1024}KB)")
             return seg_size
         except Exception as e:
-            logger.warning(f"[录制] 合并临时文件失败: {e}")
+            logger.warning(f"[录制] 保存分段失败: {e}")
             return 0
 
     def _remux_to_target(self):
-        """最终将 .ts 重封装/提取为用户选择的格式"""
-        if not hasattr(self, 'ts_path') or not os.path.exists(self.ts_path) \
-                or os.path.getsize(self.ts_path) < 1024:
+        """最终把各分段合并并重封装/提取为用户选择的格式"""
+        parts = [p for p in getattr(self, '_part_paths', [])
+                 if os.path.exists(p) and os.path.getsize(p) >= 1024]
+        if not parts:
             return
 
+        list_path = None
         try:
             ffmpeg_path = _find_ffmpeg()
             ext = os.path.splitext(self.output_path)[1].lower()
-            if self.content_type == 1:
-                cmd = [ffmpeg_path, '-y', '-i', self.ts_path,
-                       '-vn', '-c:a', 'copy', self.output_path]
-            elif self.content_type == 2:
-                cmd = [ffmpeg_path, '-y', '-i', self.ts_path,
-                       '-an', '-c:v', 'copy', self.output_path]
-            elif ext in ['.mp4']:
-                cmd = [ffmpeg_path, '-y', '-i', self.ts_path,
-                       '-c', 'copy', '-movflags', '+faststart', self.output_path]
+
+            if len(parts) == 1:
+                input_args = ['-i', parts[0]]
             else:
-                cmd = [ffmpeg_path, '-y', '-i', self.ts_path,
-                       '-c', 'copy', self.output_path]
+                list_path = f"{os.path.splitext(self.output_path)[0]}_concat.txt"
+                with open(list_path, 'w', encoding='utf-8', newline='\n') as f:
+                    for p in parts:
+                        # concat 解复用器按文件持续时间顺延时间戳，避免分段 PTS 归零
+                        f.write("file '%s'\n" % p.replace('\\', '/').replace("'", "'\\''"))
+                input_args = ['-f', 'concat', '-safe', '0', '-i', list_path]
+
+            if self.content_type == 1:
+                cmd = [ffmpeg_path, '-y'] + input_args + \
+                      ['-vn', '-c:a', 'copy', self.output_path]
+            elif self.content_type == 2:
+                cmd = [ffmpeg_path, '-y'] + input_args + \
+                      ['-an', '-c:v', 'copy', self.output_path]
+            elif ext in ['.mp4']:
+                cmd = [ffmpeg_path, '-y'] + input_args + ['-c', 'copy']
+                # HEVC 用 hvc1 标记，Windows 自带播放器/部分硬件解码器
+                # 对 hev1 支持不好，会出现有声音、画面停住
+                if getattr(self, '_is_hevc', False):
+                    cmd += ['-tag:v', 'hvc1']
+                cmd += ['-movflags', '+faststart', self.output_path]
+            else:
+                cmd = [ffmpeg_path, '-y'] + input_args + \
+                      ['-c', 'copy', self.output_path]
+
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 **subprocess_low_priority_kwargs())
-            proc.wait(timeout=300)
+            try:
+                out, _ = proc.communicate(timeout=300)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                logger.warning("[录制] 重封装超时，分段文件已保留")
+                return
+
+            if proc.returncode != 0:
+                tail = (out or b'').decode('utf-8', 'ignore').strip().splitlines()[-8:]
+                logger.warning(f"[录制] 重封装失败({proc.returncode}): {' | '.join(tail)}")
+                return
+
             if os.path.exists(self.output_path) and os.path.getsize(self.output_path) > 1024:
-                try:
-                    os.remove(self.ts_path)
-                except Exception:
-                    pass
+                for p in parts:
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
+                if list_path and os.path.exists(list_path):
+                    try:
+                        os.remove(list_path)
+                    except Exception:
+                        pass
                 logger.info(f"[录制] 已转封装: {self.output_path}")
         except Exception as e:
             logger.warning(f"[录制] 重封装失败: {e}")
@@ -1197,9 +1256,10 @@ class LiveTab(QWidget):
 
         settings_layout.addWidget(QLabel("流格式:"), 0, 2)
         self.format_combo = QComboBox()
+        self.format_combo.addItem("FLV (http-flv，推荐)", "flv")
         self.format_combo.addItem("HLS (m3u8)", "hls")
-        self.format_combo.addItem("FLV (http-flv)", "flv")
         self.format_combo.setMinimumHeight(scale(32))
+        self.format_combo.setToolTip("FLV 为单进程连续录制，稳定性最好；HLS 断流时会分段录制后自动拼接")
         self.format_combo.setStyleSheet(scale_style("padding: 2px 6px;"))
         settings_layout.addWidget(self.format_combo, 0, 3)
 
@@ -1360,12 +1420,20 @@ class LiveTab(QWidget):
                 self._on_record_error("未获取到直播流URL")
                 return
 
-            hls_urls = [u for u in stream_urls if "fmp4" in u.get("format", "") or "ts" in u.get("format", "")]
-            best_url_info = hls_urls[0] if hls_urls else stream_urls[0]
-            stream_url = best_url_info["url"]
+            picked = _pick_record_stream(stream_urls, format_type)
+            if not picked:
+                self._on_record_error("未获取到可用的直播流")
+                return
+            if format_type == "flv" and picked.get("format") != "flv":
+                # 该场直播没有 FLV 源，自动退回 HLS 录制
+                format_type = "hls"
+                platform = "h5"
+            stream_url = picked["url"]
+            is_hevc = (picked.get("codec") or "").lower() == "hevc" \
+                or "hevc" in stream_url.lower()
 
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            ext = "mp4" if format_type == "hls" else "flv"
+            ext = "mp4"
             filename = f"live_{room_id}_{timestamp}.{ext}"
             output_path = os.path.join(save_path, filename)
 
@@ -1374,9 +1442,8 @@ class LiveTab(QWidget):
                     result = self.live_parser.get_live_stream_url(real_room_id, platform=platform, qn=qn)
                     if result.get("success"):
                         urls = result.get("data", {}).get("stream_urls", [])
-                        if urls:
-                            hls = [u for u in urls if "fmp4" in u.get("format", "") or "ts" in u.get("format", "")]
-                            best = hls[0] if hls else urls[0]
+                        best = _pick_record_stream(urls, format_type)
+                        if best:
                             return best["url"]
                     return None
                 except Exception as e:
@@ -1395,6 +1462,7 @@ class LiveTab(QWidget):
                 "room_id": room_id, "title": title,
                 "output_path": output_path, "stream_url": stream_url,
                 "format_type": format_type, "duration": duration,
+                "is_hevc": is_hevc,
             }
 
             self._start_ffmpeg_record(stream_url, output_path, format_type, duration)
@@ -1427,6 +1495,7 @@ class LiveTab(QWidget):
 
         platform = "h5" if format_type == "hls" else "web"
         qn = self.record_quality_combo.currentData()
+        is_hevc = bool(info.get("is_hevc", False))
 
         def url_refresher():
             try:
@@ -1439,9 +1508,8 @@ class LiveTab(QWidget):
                 result = self.live_parser.get_live_stream_url(real_room_id, platform=platform, qn=qn)
                 if result.get("success"):
                     urls = result.get("data", {}).get("stream_urls", [])
-                    if urls:
-                        hls = [u for u in urls if "fmp4" in u.get("format", "") or "ts" in u.get("format", "")]
-                        best = hls[0] if hls else urls[0]
+                    best = _pick_record_stream(urls, format_type)
+                    if best:
                         return best["url"]
                 return None
             except Exception as e:
@@ -1452,7 +1520,7 @@ class LiveTab(QWidget):
         task_id = self._record_task_counter
         thread = LiveRecordThread(
             stream_url, output_path, format_type, duration,
-            url_refresher=url_refresher, room_id=room_id)
+            url_refresher=url_refresher, room_id=room_id, is_hevc=is_hevc)
         thread.status_changed.connect(self._on_record_status)
         thread.progress_updated.connect(self._on_record_progress)
         thread.record_finished.connect(lambda ok, msg, tid=task_id: self._on_record_finished(ok, msg, tid))

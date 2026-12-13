@@ -126,6 +126,10 @@ class RecordingTrayManager(QObject):
             self.show_panel()
 
     def _rebuild_menu(self):
+        # 菜单展开期间重建会把正在点击的“停止/暂停”等项清掉，
+        # 原生菜单可能就此卡住、整个窗口点不动；收起后再重建。
+        if self.tray_menu and self.tray_menu.isVisible():
+            return
         self.tray_menu.clear()
         _style = QApplication.style()
         _icon_play = _style.standardIcon(QStyle.SP_MediaPlay)
