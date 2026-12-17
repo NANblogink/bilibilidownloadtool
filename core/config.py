@@ -136,6 +136,7 @@ class ConfigLoader:
                 "audio_last_save_path": "",
                 "audio_output_format": "m4a",
                 "show_recording_tray": True,
+                "minimize_to_tray": True,
                 "ui_style": "classic",
                 "theme": "style-classic"
             }

@@ -32884,7 +32884,42 @@ class BilibiliDownloader(BaseWindow):
                     self.maximize_btn.setText("▢")
                     self.maximize_btn.setToolTip("最大化")
 
+    def _minimize_to_tray_enabled(self):
+        try:
+            return bool(self.config.get_app_setting("minimize_to_tray", True))
+        except Exception:
+            return False
+
+    def _hide_to_tray(self):
+        """关闭窗口时最小化到托盘：只隐藏主窗口，不触发任何退出清理（保留录制/下载等后台任务）。
+        已隐藏返回 True；未勾选设置、托盘不可用返回 False，由调用方走正常退出流程。"""
+        if not self._minimize_to_tray_enabled():
+            return False
+        try:
+            tray = getattr(self, 'tray_icon', None)
+            if not tray:
+                try:
+                    self.init_system_tray()
+                except Exception as e:
+                    logger.warning(f"[托盘] 初始化托盘图标失败：{e}")
+                tray = getattr(self, 'tray_icon', None)
+            if not tray:
+                logger.warning("[托盘] 系统托盘不可用，改为正常退出")
+                return False
+        except Exception:
+            return False
+        try:
+            self.hide()
+            tray.showMessage("B站下载工具", "程序已最小化到系统托盘", QSystemTrayIcon.Information, 2000)
+            logger.info("[主窗口] 已最小化到系统托盘")
+            return True
+        except Exception as e:
+            logger.warning(f"[主窗口] 最小化到托盘失败：{e}")
+            return False
+
     def custom_close(self):
+        if self._hide_to_tray():
+            return
         if hasattr(self, 'task_manager') and self.task_manager:
             downloading_tasks = self.task_manager.get_tasks_by_status('downloading')
             if downloading_tasks:
@@ -32980,6 +33015,12 @@ class BilibiliDownloader(BaseWindow):
 
     def closeEvent(self, event):
         try:
+            if self._hide_to_tray():
+                event.ignore()
+                return
+        except Exception:
+            pass
+        try:
             if hasattr(self, 'live_tab') and self.live_tab:
                 try:
                     self.live_tab.cleanup()
@@ -33026,13 +33067,6 @@ class BilibiliDownloader(BaseWindow):
         except Exception:
             pass
         try:
-            minimize_to_tray = self.config.get_app_setting("minimize_to_tray", False)
-            if minimize_to_tray and hasattr(self, 'tray_icon') and self.tray_icon:
-                event.ignore()
-                self.hide()
-                if hasattr(self, 'tray_icon') and self.tray_icon:
-                    self.tray_icon.showMessage("B站下载工具", "程序已最小化到系统托盘", QSystemTrayIcon.Information, 2000)
-                return
             if self._check_recording_before_exit():
                 event.ignore()
                 return
@@ -33098,18 +33132,8 @@ class BilibiliDownloader(BaseWindow):
         if not self.background_checkbox.isChecked():
             dialog.accept()
 
-            minimize_to_tray = self.config.get_app_setting("minimize_to_tray", False)
-            if minimize_to_tray and hasattr(self, 'tray_icon') and self.tray_icon:
-                if hasattr(self, 'download_manager') and self.download_manager:
-                    self.download_manager.cancel_all()
-                if hasattr(self, 'task_manager') and self.task_manager:
-                    downloading_tasks = self.task_manager.get_tasks_by_status('downloading')
-                    for task in downloading_tasks:
-                        self.task_manager.update_task_status(task['id'], 'failed', '异常中断')
+            if self._hide_to_tray():
                 event.ignore()
-                self.hide()
-                if hasattr(self, 'tray_icon') and self.tray_icon:
-                    self.tray_icon.showMessage("B站下载工具", "程序已最小化到系统托盘", QSystemTrayIcon.Information, 2000)
                 return
 
             if hasattr(self, 'download_manager') and self.download_manager:
