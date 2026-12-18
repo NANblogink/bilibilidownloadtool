@@ -6,7 +6,7 @@ import zipfile
 import tempfile
 import urllib.request
 
-PYQT5_VER = "5.15.11"  # 5.15 末版，兼容 3.8+
+PYQT5_VER = "5.15.11"
 
 
 
@@ -16,7 +16,6 @@ _LINUX_FAMILY = 'linux'
 
 
 def _machine():
-    """归一化 CPU 架构名。"""
     try:
         import platform as _pf
         m = (_pf.machine() or '').lower()
@@ -26,7 +25,6 @@ def _machine():
 
 
 def _normalize_arch(m):
-    """把各种架构别名归一化。独立出来便于测试与复用。"""
     m = (m or '').lower()
     if m in ('amd64', 'x86_64', 'x64', 'em64t'):
         return 'x86_64'
@@ -42,7 +40,6 @@ def _normalize_arch(m):
 
 
 def _host_family():
-    """当前运行环境所属的平台族。"""
     p = sys.platform or ''
     if p.startswith('win'):
         return _WIN_FAMILY
@@ -52,7 +49,6 @@ def _host_family():
 
 
 def _interp_bits():
-    """当前解释器位数。用最大整数位宽判断，比平台字符串可靠。"""
     try:
         import struct
         return struct.calcsize("P") * 8
@@ -61,7 +57,6 @@ def _interp_bits():
 
 
 def platform_tag():
-    """返回当前平台在 wheel 文件名中使用的标签。"""
     fam = _host_family()
     if fam == _WIN_FAMILY:
         return _win_arch_tag()
@@ -94,7 +89,6 @@ def _interp_arch():
 
 
 def _linux_arch_tag(arch):
-    """Linux wheel 使用的架构标签。"""
     return {
         'x86_64': 'x86_64',
         'x86': 'i686',
@@ -108,7 +102,6 @@ def _linux_arch_tag(arch):
 
 
 def platform_tag_aliases():
-    """平台标签的候选集合，仅用于粗筛。"""
     fam = _host_family()
     if fam == _WIN_FAMILY:
         return {'win', 'win32', 'win_amd64', 'win_arm64', platform_tag()}
@@ -125,7 +118,6 @@ def _parse_platform_field(pf):
     if pf == 'any':
         return ('any', 'any', None)
 
-    # ---- Windows ----
     if 'win_amd64' in pf:
         return (_WIN_FAMILY, 'x86_64', 64)
     if 'win_arm64' in pf:
@@ -135,7 +127,6 @@ def _parse_platform_field(pf):
     if pf.startswith('win'):
         return (_WIN_FAMILY, 'x86', 32)
 
-    # ---- macOS ----
     if pf.startswith('macosx') or 'macosx' in pf:
         if 'universal2' in pf:
             return (_MAC_FAMILY, 'universal2', 64)
@@ -147,7 +138,6 @@ def _parse_platform_field(pf):
             return (_MAC_FAMILY, 'x86_64', 64)
         return (_MAC_FAMILY, 'unknown', 64)
 
-    # ---- Linux ----
     if ('manylinux' in pf or 'musllinux' in pf or 'linux' in pf):
         if 'aarch64' in pf:
             return (_LINUX_FAMILY, 'arm64', 64)
@@ -178,15 +168,14 @@ def _arch_rank(platform_field):
     fam_w, arch_w, bits_w = _parse_platform_field(platform_field)
 
     if fam_w == 'any':
-        return 50  #纯python都可用
+        return 50
     if fam_w != fam_h:
-        return -1  # 平台族不符，绝不可用
+        return -1
 
-    # ---- Windows ----
     if fam_h == _WIN_FAMILY:
-        want = _win_arch_tag()          # 解释器应使用的标签
+        want = _win_arch_tag()
         if arch_w == ia and (bits_w is None or bits_w == bits_h):
-            return 100                  # 完全匹配
+            return 100
         if arch_w == want:
             return 100
         if ia == 'x86_64' and arch_w == 'x86' and bits_w == 32:
@@ -197,10 +186,9 @@ def _arch_rank(platform_field):
             return 30
         return -1
 
-    # ---- macOS ----
     if fam_h == _MAC_FAMILY:
         if arch_w == 'universal2' and bits_h == 64:
-            return 95                  #Intel+Apple
+            return 95
         if arch_w == ia and (bits_w is None or bits_w == bits_h):
             return 100
         if ia == 'x86_64' and arch_w == 'x86_64':
@@ -209,7 +197,6 @@ def _arch_rank(platform_field):
             return 70
         return -1
 
-    # ---- Linux ----
     if arch_w == ia and (bits_w is None or bits_w == bits_h):
         return 100
     if ia == 'x86_64' and bits_h == 64 and arch_w == 'x86' and bits_w == 32:
@@ -225,7 +212,6 @@ _PLATFORM_TAG = platform_tag()
 
 _PY_TAG = "cp%d%d" % (sys.version_info.major, sys.version_info.minor)
 
-# 国内源优先逐个重试
 MIRROR_SIMPLE = [
     "https://mirrors.cloud.tencent.com/pypi/simple",
     "https://pypi.tuna.tsinghua.edu.cn/simple",
@@ -249,7 +235,7 @@ def local_wheel_dirs():
         pass
     roots.append(here)
     p = here
-    for _ in range(3):           # 向上找最多 3 层
+    for _ in range(3):
         parent = os.path.dirname(p)
         if not parent or parent == p:
             break
@@ -288,7 +274,6 @@ def local_wheel_dirs():
 
 
 def _scan_local_wheels(directory, name_prefix=None):
-    """扫描本地目录里的 wheel，返回可用于本机的候选列表。"""
     entries = []
     try:
         names = os.listdir(directory)
@@ -309,7 +294,7 @@ def _scan_local_wheels(directory, name_prefix=None):
             continue
         entries.append({
             "filename": n,
-            "url": os.path.join(directory, n),   # 本地路径当 url 用
+            "url": os.path.join(directory, n),
             "local": True,
         })
     return entries
@@ -361,11 +346,9 @@ def runtime_dir():
     return os.path.join(tempfile.gettempdir(), "pyqt5_runtime_%s" % os.getpid())
 
 
-# ---------------------------------------------------------------- wheel 选择
 
 
 def _split_wheel(filename):
-    """解析 wheel 文件名的组件。返回 dict: name/version/pyver/abi/platform"""
     core = filename[:-4] if filename.endswith(".whl") else filename
     parts = core.split("-")
     plat = parts[-1]
@@ -387,7 +370,6 @@ def _py_tag_tuple(tag):
 
 
 def _compat_ok(pyver, abi, cur):
-    """判断 wheel 的解释器/ABI 标签能否在当前解释器上使用。"""
     cur_tag = "cp%d%d" % (sys.version_info.major, sys.version_info.minor)
     pyver = (pyver or '').strip().lower()
     abi = (abi or '').strip().lower()
@@ -409,7 +391,6 @@ def _compat_ok(pyver, abi, cur):
 
 
 def _load_simple_entries(mirror, package):
-    """抓取 simple 页并解析成 [{filename, url}]"""
     page = "%s/%s/" % (mirror.rstrip("/"), package)
     req = urllib.request.Request(page, headers={"User-Agent":
         "Mozilla/5.0 BilibiliDownloadTool/2.1"})
@@ -449,7 +430,6 @@ def _looks_like_candidate(low):
 
 
 def _best_wheel(entries, name_prefix=None, want_version=None, wants_cp310_first=True):
-    """在抓到的 wheel 列表里挑最合适的。"""
     cur_tag = "cp%d%d" % (sys.version_info.major, sys.version_info.minor)
     candidates = []
     for e in entries:
@@ -482,9 +462,9 @@ def _best_wheel(entries, name_prefix=None, want_version=None, wants_cp310_first=
                 score += 90
         score += (10 if p["abi"] == "abi3" else 0)
         if pyver_cp == cur_tag:
-            score += 50  # 精确abi最优先
+            score += 50
         if p["abi"] == "none":
-            score += 5  #py3-none纯py
+            score += 5
         try:
             vparts = p["version"].split(".")
             score += sum(int(x) for x in vparts) * 0.01
@@ -496,11 +476,9 @@ def _best_wheel(entries, name_prefix=None, want_version=None, wants_cp310_first=
     return candidates[0]
 
 
-# ---------------------------------------------------------------- 下载与解压
 
 
 def _download(url, dest, title="", retries=3):
-    # ---- 本地文件：离线安装路径 ----
     if not str(url).lower().startswith(("http://", "https://")):
         src = str(url)
         if not os.path.isfile(src):
@@ -561,7 +539,6 @@ def _download(url, dest, title="", retries=3):
 
 
 def _remote_size(url):
-    """尽力获取远端文件大小；失败返回 0。"""
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent":
             "Mozilla/5.0 BilibiliDownloadTool/2.1"})
@@ -581,7 +558,6 @@ def _extract_wheel(whl, rt):
             raise IOError("wheel 内文件损坏: %s" % bad)
         for info in zf.infolist():
             name = info.filename
-            # 防目录穿越
             target = os.path.normpath(os.path.join(rt_plain, name))
             base = os.path.normcase(rt_plain) + os.sep
             if not os.path.normcase(target).startswith(base):
@@ -590,10 +566,8 @@ def _extract_wheel(whl, rt):
             try:
                 zf.extract(info, rt_long)
             except Exception as e:
-                # 杀软占用常见需重试
                 if not _extract_with_retry(zf, info, rt_long):
                     raise IOError("解压失败 %s: %s" % (name, e))
-            # 须确认落盘且大小一致
             if not name.endswith('/') and info.file_size > 0:
                 if not os.path.exists(target) or os.path.getsize(target) != info.file_size:
                     raise IOError("解压后文件不完整: %s" % name)
@@ -601,7 +575,6 @@ def _extract_wheel(whl, rt):
 
 
 def _extract_with_retry(zf, info, rt, attempts=4):
-    """解压单个条目，遇到 Windows 常见的短暂占用/WinError 时重试。"""
     import time as _t
     for i in range(max(1, attempts)):
         try:
@@ -609,7 +582,6 @@ def _extract_with_retry(zf, info, rt, attempts=4):
             return True
         except Exception:
             _t.sleep(0.3 * (i + 1))
-            # 被占住先删再重试
             try:
                 tgt = os.path.normpath(os.path.join(rt, info.filename))
                 if os.path.isfile(tgt):
@@ -626,7 +598,7 @@ def _win_long_path(p):
         if not p or p.startswith('\\\\?\\'):
             return p
         ap = os.path.abspath(p)
-        if ap.startswith('\\\\'):        # UNC转\?\UNC\
+        if ap.startswith('\\\\'):
             return '\\\\?\\UNC\\' + ap[2:]
         return '\\\\?\\' + ap
     except Exception:
@@ -634,7 +606,6 @@ def _win_long_path(p):
 
 
 def _platform_plugin_names():
-    """当前平台 Qt platform 插件的库文件名候选。"""
     if sys.platform == 'win32':
         return ('qwindows.dll',)
     if sys.platform == 'darwin':
@@ -643,7 +614,6 @@ def _platform_plugin_names():
 
 
 def _webengine_process_names():
-    """QtWebEngine 主程序在当前平台的文件名候选。"""
     if sys.platform == 'win32':
         return ('QtWebEngineProcess.exe',)
     return ('QtWebEngineProcess', 'QtWebEngineProcess.app')
@@ -708,7 +678,6 @@ def _wheels_installed(runtime):
 
 
 def _find_in_runtime(runtime, *names):
-    """在 runtime 目录下递归查找任一文件名，返回命中文件的绝对路径，找不到返回 None。"""
     lo = {n.lower() for n in names}
     for root, dirs, files in os.walk(runtime):
         for f in files:
@@ -718,7 +687,6 @@ def _find_in_runtime(runtime, *names):
 
 
 def _webengine_installed(runtime):
-    """WebEngine是否已就位。以关键二进制 / 资源文件是否存在为准。"""
     names = list(_webengine_process_names()) + [
         "Qt5WebEngineWidgets.dll", "QtWebEngineWidgets", "qtwebengine_resources.pak",
     ]
@@ -733,7 +701,6 @@ def _webengine_installed(runtime):
 
 
 def _setup_webengine_env(runtime):
-    """WebEngine 解压后设置进程/资源路径环境变量。"""
     proc = _find_in_runtime(runtime, *_webengine_process_names())
     if proc:
         os.environ["QTWEBENGINEPROCESS_PATH"] = proc
@@ -749,7 +716,6 @@ def _setup_webengine_env(runtime):
 
 
 def is_ready(runtime=None):
-    """PyQt5 当前是否可用"""
     rt = runtime or runtime_dir()
     inserted = False
     if rt and rt not in sys.path:
@@ -785,7 +751,6 @@ def register_qt_plugin_path(rt):
     if not pd:
         return None
 
-    #未导入PyQt5兜底
     try:
         os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = pd
         qt_plugins_root = os.path.dirname(os.path.abspath(pd))
@@ -856,7 +821,6 @@ def ensure_pyqt5(log=None, console=True, runtime=None):
                 and _webengine_installed(dep) and _platform_plugins_ready(dep):
             _log("使用安装程序已部署的运行环境。")
             return True
-        # 已部署环境残缺：就地修复，避免再装一份造成 DLL 冲突
         if os.access(dep, os.W_OK):
             rt = dep
 
@@ -984,12 +948,10 @@ def ensure_pyqt5(log=None, console=True, runtime=None):
             _log("已解压但无法导入 %s: %s" % (_m, _ie))
             return False
 
-        # 基础组件须齐全
         if not _wheels_installed(rt):
             _log("基础组件不完整（PyQt5/Qt5/sip 缺失），本次安装未完成")
             return False
 
-        # 平台插件是弹窗前提：缺失则界面无法启动
         if not _platform_plugins_ready(rt):
             _log("Qt 平台插件缺失（如 qwindows.dll），界面无法启动，本次安装未完成")
             return False
@@ -1011,7 +973,6 @@ def ensure_pyqt5(log=None, console=True, runtime=None):
 
 
 def _system_install_hints():
-    """按平台给出可复制的系统级安装命令。"""
     fam = _host_family()
     if fam == _LINUX_FAMILY:
         py = "python%d.%d" % (sys.version_info.major, sys.version_info.minor)

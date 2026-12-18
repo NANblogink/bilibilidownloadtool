@@ -22,7 +22,6 @@ except ImportError:
 
 
 class RecordingSession:
-    """单个录制会话的信息"""
     def __init__(self, session_id, room_id, title, output_path):
         self.session_id = session_id
         self.room_id = room_id
@@ -58,8 +57,6 @@ class RecordingSession:
 
 
 class RecordingTrayManager(QObject):
-    """录播工具托盘管理器"""
-
     stop_requested = pyqtSignal(str)
     pause_requested = pyqtSignal(str)
     resume_requested = pyqtSignal(str)
@@ -101,7 +98,6 @@ class RecordingTrayManager(QObject):
         self.tray_menu = QMenu()
         self._rebuild_menu()
         self.tray_icon.setContextMenu(self.tray_menu)
-        # 菜单收起后再刷新，避免展开期间重建导致菜单项在鼠标下移位
         self.tray_menu.aboutToHide.connect(lambda: QTimer.singleShot(0, self._rebuild_menu))
 
         self.tray_icon.activated.connect(self._on_tray_activated)
@@ -113,7 +109,6 @@ class RecordingTrayManager(QObject):
         self._timer.start(1000)
 
     def _apply_visibility(self):
-        """根据设置开关和当前任务状态决定托盘图标显示/隐藏"""
         if not self.tray_icon:
             return
         if self._visible and self.sessions:
@@ -126,8 +121,6 @@ class RecordingTrayManager(QObject):
             self.show_panel()
 
     def _rebuild_menu(self):
-        # 菜单展开期间重建会把正在点击的“停止/暂停”等项清掉，
-        # 原生菜单可能就此卡住、整个窗口点不动；收起后再重建。
         if self.tray_menu and self.tray_menu.isVisible():
             return
         self.tray_menu.clear()
@@ -168,14 +161,12 @@ class RecordingTrayManager(QObject):
         if paused:
             parts.append(f"{paused}个暂停")
         self.tray_icon.setToolTip(f"录播工具 - {'、'.join(parts)}")
-        # 菜单展开时重建会让菜单项在鼠标下移位（点“打开文件夹”可能落到“停止”上）
         if self.tray_menu and not self.tray_menu.isVisible():
             self._rebuild_menu()
         if self._panel and not self._panel.isHidden():
             self._panel.refresh()
 
     def show_panel(self):
-        """在托盘附近弹出录制工具条"""
         if not self.sessions and not self._panel:
             return
 
@@ -204,7 +195,6 @@ class RecordingTrayManager(QObject):
 
 
     def notify(self, title, msg, icon=QSystemTrayIcon.Information):
-        """发送气泡通知"""
         if self.tray_icon and QSystemTrayIcon.supportsMessages():
             self.tray_icon.showMessage(title, msg, icon, 5000)
 
@@ -220,7 +210,6 @@ class RecordingTrayManager(QObject):
         return session_id
 
     def set_visible(self, visible):
-        """设置托盘图标是否启用"""
         self._visible = visible
         if not visible:
             self.close_panel()
@@ -255,14 +244,12 @@ class RecordingTrayManager(QObject):
             self._rebuild_menu()
 
     def has_active_sessions(self):
-        """是否有活跃的录制会话"""
         return bool(self.sessions)
 
     def get_active_count(self):
         return len(self.sessions)
 
     def stop_all(self):
-        """停止所有录制"""
         for sid in list(self.sessions.keys()):
             self.stop_requested.emit(sid)
 
@@ -285,8 +272,6 @@ class RecordingTrayManager(QObject):
 
 
 class RecordingPanel(QDialog):
-    """点击托盘弹出的录制工具条"""
-
     def __init__(self, tray_manager, parent=None):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint)
         self.tray_manager = tray_manager

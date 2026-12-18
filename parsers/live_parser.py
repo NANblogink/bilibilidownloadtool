@@ -28,8 +28,6 @@ LIVE_API_BASE = "https://api.live.bilibili.com"
 
 
 class LiveParser:
-    """B站直播API封装"""
-
     def __init__(self, config=None, cookies=None, csrf_token=""):
         self.config = config
         self.cookies = cookies or {}
@@ -51,7 +49,6 @@ class LiveParser:
                 self.session.cookies.set(k, v, domain=".bilibili.com")
 
     def update_cookies(self, cookies, csrf_token=""):
-        """更新Cookie和CSRF Token"""
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session.cookies.clear()
@@ -61,7 +58,6 @@ class LiveParser:
         logger.info(f"直播API Cookie已更新，共{len(self.cookies)}个字段")
 
     def _get(self, endpoint, params=None):
-        """GET请求"""
         url = f"{LIVE_API_BASE}{endpoint}"
         try:
             resp = self.session.get(url, params=params, timeout=15)
@@ -80,7 +76,6 @@ class LiveParser:
             return {"success": False, "error": f"解析错误: {str(e)}"}
 
     def _post(self, endpoint, data=None):
-        """POST请求"""
         url = f"{LIVE_API_BASE}{endpoint}"
         try:
             post_data = data or {}
@@ -336,7 +331,6 @@ class LiveParser:
         }
 
     def _format_replay_list(self, data):
-        """统一格式化回放列表响应"""
         replay_list = data.get("replay_info") or []
         return {
             "success": True,
@@ -572,7 +566,6 @@ class LiveParser:
 
     @staticmethod
     def _format_duration(seconds):
-        """格式化时长"""
         if seconds <= 0:
             return "0秒"
         hours = seconds // 3600

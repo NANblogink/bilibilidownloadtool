@@ -120,12 +120,10 @@ _ILLEGAL = '\\/:*?"<>|'
 
 
 def illegal_filename_chars():
-    """返回文件名非法字符列表"""
     return list(_ILLEGAL)
 
 
 def sanitize_filename(name, replacement="_"):
-    """替换 Windows 文件名非法字符，并去掉首尾空白与结尾的点。"""
     if name is None:
         return ""
     s = str(name)
@@ -138,7 +136,6 @@ def sanitize_filename(name, replacement="_"):
 
 
 def _pad(number, digits):
-    """把数字补零到指定宽度；digits<=0 时不补零。"""
     try:
         n = int(number)
     except (TypeError, ValueError):
@@ -192,7 +189,6 @@ def build_context(title="", ep=None, seq=None, seq_digits=2, author="",
 
 
 def _clean_rendered(text):
-    """清理渲染结果里因空变量留下的多余分隔符与空括号。"""
     s = text
     for _ in range(3):
         new = re.sub(r"[\[\(【]\s*[\]\)】]", "", s)
@@ -271,7 +267,6 @@ def validate_template(template):
 
 
 def preview(template, context=None):
-    """生成预览文件名，供设置界面调用。"""
     if context is None:
         context = build_context(
             title="示例视频标题", ep=1, seq=1, seq_digits=2,

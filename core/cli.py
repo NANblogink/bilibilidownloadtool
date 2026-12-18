@@ -27,7 +27,6 @@ _fallback_reason = ""
 
 
 def get_parser():
-    """获取或初始化解析器"""
     global _parser
     if _parser is None:
         try:
@@ -42,7 +41,6 @@ def get_parser():
 
 
 def get_config():
-    """获取或初始化配置"""
     global _config
     if _config is None:
         try:
@@ -54,7 +52,6 @@ def get_config():
 
 
 def get_save_path():
-    """获取默认保存路径"""
     config = get_config()
     if config:
         path = config.get_app_setting("default_save_path", "")
@@ -64,12 +61,10 @@ def get_save_path():
 
 
 def sanitize_filename(name):
-    """清理文件名中的非法字符"""
     return re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', name).strip('. ')
 
 
 def _logo_to_ascii(width=90):
-    """将logo.png转换为ASCII字符画"""
     try:
         from PIL import Image, ImageOps
 
@@ -121,7 +116,6 @@ def _logo_to_ascii(width=90):
 
 
 def print_banner():
-    """打印顶部横幅"""
     ascii_logo = _logo_to_ascii(50)
     if ascii_logo:
         print()
@@ -136,7 +130,6 @@ def print_banner():
 
 
 def print_menu():
-    """打印主菜单"""
     print("\n┌─────────────────────────────────┐")
     print("│         主 菜 单                 │")
     print("├─────────────────────────────────┤")
@@ -152,7 +145,6 @@ def print_menu():
 
 
 def is_bilibili_url(text):
-    """验证是否为B站链接"""
     text = text.strip()
     if not text:
         return False
@@ -175,7 +167,6 @@ def is_bilibili_url(text):
 
 
 def do_parse():
-    """解析视频链接"""
     url = input("\n请输入B站视频链接: ").strip()
     if not url:
         print("  [提示] 未输入链接")
@@ -241,7 +232,6 @@ def do_parse():
 
 
 def do_parse_space(parser, mid):
-    """解析UP主主页"""
     try:
         print(f"  正在获取UP主信息 (mid: {mid})...")
         space_info = parser.get_space_info(mid)
@@ -279,7 +269,6 @@ def do_parse_space(parser, mid):
 
 
 def do_download_video():
-    """下载视频"""
     result = do_parse()
     if not result:
         return
@@ -421,7 +410,6 @@ def do_download_video():
 
 
 def merge_video_audio(video_tmp, audio_tmp, output):
-    """使用ffmpeg合并音视频"""
     ffmpeg_path = _find_ffmpeg()
     if not ffmpeg_path:
         print("  [警告] 未找到ffmpeg，无法合并音视频")
@@ -448,7 +436,6 @@ def merge_video_audio(video_tmp, audio_tmp, output):
 
 
 def _find_ffmpeg():
-    """查找ffmpeg路径"""
     if getattr(sys, 'frozen', False):
         base = os.path.dirname(sys.executable)
         for candidate in [
@@ -469,7 +456,6 @@ def _find_ffmpeg():
 
 
 def do_download_danmaku():
-    """下载弹幕"""
     url = input("\n请输入B站视频链接: ").strip()
     if not url or not is_bilibili_url(url):
         print("  [错误] 不是有效的B站链接")
@@ -554,7 +540,6 @@ def do_download_danmaku():
 
 
 def _save_danmaku_xml(danmaku_list, filepath):
-    """保存弹幕为XML格式"""
     with open(filepath, 'w', encoding='utf-8') as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
         f.write('<i>\n')
@@ -581,7 +566,6 @@ def _save_danmaku_xml(danmaku_list, filepath):
 
 
 def _save_danmaku_ass(danmaku_list, filepath, title=""):
-    """保存弹幕为ASS格式"""
     width, height = 1920, 1080
     font_size = 36
     duration = 8.0
@@ -636,7 +620,6 @@ def _save_danmaku_ass(danmaku_list, filepath, title=""):
 
 
 def do_download_cover():
-    """下载视频封面"""
     url = input("\n请输入B站视频链接: ").strip()
     if not url or not is_bilibili_url(url):
         print("  [错误] 不是有效的B站链接")
@@ -693,7 +676,6 @@ def do_download_cover():
 
 
 def do_favorites():
-    """查看收藏夹"""
     parser = get_parser()
     if not parser:
         return
@@ -764,7 +746,6 @@ def do_favorites():
 
 
 def _download_by_url(url):
-    """通过URL直接下载视频"""
     parser = get_parser()
     if not parser:
         return
@@ -854,7 +835,6 @@ def _download_by_url(url):
 
 
 def do_login():
-    """登录B站账号"""
     parser = get_parser()
     if not parser:
         return
@@ -932,7 +912,6 @@ def do_login():
 
 
 def do_settings():
-    """设置保存路径"""
     config = get_config()
     current = get_save_path()
     print(f"\n  当前保存路径: {current}")
@@ -948,7 +927,6 @@ def do_settings():
 
 
 def main(fallback_reason=""):
-    """CLI主入口"""
     global _fallback_reason
     _fallback_reason = fallback_reason
 

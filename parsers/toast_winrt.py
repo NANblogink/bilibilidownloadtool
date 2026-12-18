@@ -118,7 +118,6 @@ def _esc_ps(s):
 
 
 def _app_icon_path():
-    """返回应用图标(ico)绝对路径，用于快捷方式图标；找不到则返回空串。"""
     try:
         from icon_manager import get_effective_icon_path
         p = get_effective_icon_path()
@@ -183,8 +182,6 @@ if ($hr -ne 0) { Write-Output ("FAIL:" + $hr) } else { Write-Output "OK" }
 
 
 def register_app_identity():
-    """在注册表注册 AUMID 的显示名，让通知中心的来源名显示为应用名而不是"新通知"。
-    免安装桌面应用在 HKCU\\Software\\Classes\\AppUserModelID\\<AUMID> 下写 DisplayName 即可生效。"""
     if not sys.platform.startswith("win"):
         return False
     try:
@@ -232,7 +229,6 @@ def register_aumid_shortcut():
 
 
 def register_aumid_shortcut_async():
-    """在后台线程注册 AUMID，避免阻塞主线程启动。"""
     if not sys.platform.startswith("win"):
         return
     t = threading.Thread(target=register_aumid_shortcut, daemon=True)

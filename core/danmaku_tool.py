@@ -1,10 +1,4 @@
 # -*- coding: utf-8 -*-
-"""弹幕文件解析工具：把 xml / ass / srt / json 统一读成弹幕字典列表，便于再转成任意格式。
-
-字段与 BilibiliParser.convert_danmaku_format 对齐：
-progress(秒,float) / mode(int) / fontsize(int) / color(int) / ctime(int)
-midHash(str) / pool(int) / idStr(str) / content(str)
-"""
 
 import io
 import json
@@ -215,7 +209,6 @@ def detect_format(path, text=None):
 
 
 def load_danmaku_file(path):
-    """读取弹幕文件，返回 (items, 源格式)。解析失败抛 ValueError。"""
     with io.open(path, 'r', encoding='utf-8-sig', errors='replace') as f:
         text = f.read()
     if not text.strip():

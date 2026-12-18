@@ -52,7 +52,6 @@ except ImportError:
 
 
 def _find_ffmpeg():
-    """查找 ffmpeg 可执行文件路径"""
     if getattr(sys, 'frozen', False) or hasattr(sys, '_MEIPASS'):
         base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else sys._MEIPASS
         for d in [os.path.join(base, '_internal', 'ffmpeg'),
@@ -74,8 +73,6 @@ def _find_ffmpeg():
 
 
 def _pick_record_stream(urls, format_type):
-    """选择录制流：同画质优先 AVC(H.264)，兼容性最好；
-    HLS 只取 ts/fmp4，FLV 只取 flv，取不到再退回全部。"""
     if not urls:
         return None
     if format_type == "flv":
@@ -84,7 +81,6 @@ def _pick_record_stream(urls, format_type):
         pool = [u for u in urls if u.get("format") in ("ts", "fmp4")]
     if not pool:
         pool = list(urls)
-    # 先保住请求到的最高画质，再在同画质里优先 AVC
     qns = [u.get("qn") or 0 for u in pool]
     max_qn = max(qns) if qns else 0
     if max_qn:
@@ -94,7 +90,6 @@ def _pick_record_stream(urls, format_type):
 
 
 class LiveRecordThread(QThread):
-    """直播持续录制：每段写独立 .ts，结束后用 concat 解复用器拼接并转 mp4"""
     status_changed = pyqtSignal(str)
     progress_updated = pyqtSignal(int, str)
     record_finished = pyqtSignal(bool, str)
@@ -156,12 +151,10 @@ class LiveRecordThread(QThread):
             if self._pause_flag:
                 continue
 
-            # 达到设定时长，正常结束
             if self.duration > 0 and self._total_media >= self.duration:
                 logger.info(f"[录制] 已达到设定时长 {self.duration} 秒，结束录制")
                 break
 
-            # 连续拿到空分段，说明直播已不可用，避免无限空转
             if seg_size > 0:
                 self._empty_segments = 0
             else:
@@ -174,11 +167,9 @@ class LiveRecordThread(QThread):
             if reason == 'stop':
                 break
 
-            # 长时间稳定的分段不计入重连次数，避免长直播被误判
             if seg_media >= 60:
                 self._retry_count = 0
 
-            # 不管是 URL 失效还是 ffmpeg 意外退出，都刷新地址后继续录
             logger.info(f"[录制] 分段结束（{reason}），刷新地址并重连")
             new_url = self._handle_retry(current_url)
             if new_url is None:
@@ -207,11 +198,6 @@ class LiveRecordThread(QThread):
         self.progress_updated.emit(int(total_sec), time_str)
 
     def _record_segment(self, ffmpeg_path, stream_url, output_path):
-        """录制一个分段到临时 .ts 文件。
-
-        返回分段结束原因：'stop' 停止/暂停、'url' URL 失效（403/404）、
-        'eof' ffmpeg 自行退出（断流/直播结束/读超时）、'stall' 长时间无输出、'error' 异常。
-        """
         try:
             cmd = [ffmpeg_path, '-y',
                    '-progress', 'pipe:1', '-nostats',
@@ -289,8 +275,6 @@ class LiveRecordThread(QThread):
                     if not line_text:
                         continue
 
-                    # -progress pipe:1 的结构化进度，每 0.5 秒一行，
-                    # 不依赖 ffmpeg 的 \r 刷新，管道里也能及时读到
                     if line_text.startswith(('out_time_ms=', 'out_time_us=', 'out_time=')):
                         val = line_text.split('=', 1)[1].strip()
                         seg_sec = None
@@ -306,8 +290,6 @@ class LiveRecordThread(QThread):
                             self._emit_progress(seg_sec)
                         continue
 
-                    # ffmpeg 进度行里带码率等数字（如 bitrate=1404.3 中含 404），
-                    # 不能拿整行做关键字匹配：先解析时间，再跳过错误判断。
                     is_stats = ('frame=' in line_text and 'time=' in line_text) \
                         or ('size=' in line_text and 'time=' in line_text)
                     if is_stats:
@@ -333,7 +315,6 @@ class LiveRecordThread(QThread):
                     if url_expired and expired_at and (time.time() - expired_at > 6):
                         break
                     now = time.time()
-                    # 兜底：不管 ffmpeg 打没打进度，只要分段文件还在长就不算卡住
                     if now - last_size_check >= 2:
                         last_size_check = now
                         try:
@@ -363,7 +344,6 @@ class LiveRecordThread(QThread):
             return 'error'
 
     def _graceful_stop(self):
-        """发送 q 让 ffmpeg 优雅退出，保证 .ts 文件完整"""
         proc = self.process
         if proc is None:
             return
@@ -404,12 +384,6 @@ class LiveRecordThread(QThread):
             logger.warning(f"终止进程失败: {e}")
 
     def _keep_part(self, temp_path):
-        """保留本段临时文件，录制结束后用 concat 解复用器统一拼接。
-
-        不再边录边把 .ts 二进制追加到主文件：每次 ffmpeg 重新起进程时
-        视频 PTS 都会从接近 0 重新开始，硬拼出来的文件在部分播放器里
-        会“画面停在开头的几秒、声音继续走”。
-        """
         if not os.path.exists(temp_path) or os.path.getsize(temp_path) < 1024:
             try:
                 if os.path.exists(temp_path):
@@ -429,7 +403,6 @@ class LiveRecordThread(QThread):
             return 0
 
     def _remux_to_target(self):
-        """最终把各分段合并并重封装/提取为用户选择的格式"""
         parts = [p for p in getattr(self, '_part_paths', [])
                  if os.path.exists(p) and os.path.getsize(p) >= 1024]
         if not parts:
@@ -446,7 +419,6 @@ class LiveRecordThread(QThread):
                 list_path = f"{os.path.splitext(self.output_path)[0]}_concat.txt"
                 with open(list_path, 'w', encoding='utf-8', newline='\n') as f:
                     for p in parts:
-                        # concat 解复用器按文件持续时间顺延时间戳，避免分段 PTS 归零
                         f.write("file '%s'\n" % p.replace('\\', '/').replace("'", "'\\''"))
                 input_args = ['-f', 'concat', '-safe', '0', '-i', list_path]
 
@@ -458,8 +430,6 @@ class LiveRecordThread(QThread):
                       ['-an', '-c:v', 'copy', self.output_path]
             elif ext in ['.mp4']:
                 cmd = [ffmpeg_path, '-y'] + input_args + ['-c', 'copy']
-                # HEVC 用 hvc1 标记，Windows 自带播放器/部分硬件解码器
-                # 对 hev1 支持不好，会出现有声音、画面停住
                 if getattr(self, '_is_hevc', False):
                     cmd += ['-tag:v', 'hvc1']
                 cmd += ['-movflags', '+faststart', self.output_path]
@@ -498,7 +468,6 @@ class LiveRecordThread(QThread):
             logger.warning(f"[录制] 重封装失败: {e}")
 
     def _handle_retry(self, current_url):
-        """直播流中断后刷新地址，返回新URL；刷新失败返回None结束录制"""
         if not self.url_refresher:
             logger.warning("[录制] 直播流中断，且未配置URL刷新，结束录制")
             self.status_changed.emit("直播流中断，录制结束")
@@ -550,7 +519,6 @@ class LiveRecordThread(QThread):
 
 
 class ReplayDownloadThread(QThread):
-    """直播回放下载线程"""
     progress_updated = pyqtSignal(int, str)
     download_finished = pyqtSignal(bool, str)
     error_occurred = pyqtSignal(str)
@@ -570,7 +538,6 @@ class ReplayDownloadThread(QThread):
             self._download_with_http()
 
     def _download_with_http(self):
-        """使用HTTP直接下载"""
         try:
             import requests
             self.progress_updated.emit(0, "开始下载回放...")
@@ -608,7 +575,6 @@ class ReplayDownloadThread(QThread):
             self.error_occurred.emit(f"下载失败: {str(e)}")
 
     def _post_process(self):
-        """下载完成后按 content_type 提取音频或去除音频"""
         ffmpeg_path = _find_ffmpeg()
         if not ffmpeg_path or not os.path.exists(ffmpeg_path):
             logger.warning("[回放] 未找到 ffmpeg，跳过后处理")
@@ -639,7 +605,6 @@ class ReplayDownloadThread(QThread):
             logger.warning(f"[回放] 后处理失败: {e}")
 
     def _download_with_ffmpeg(self):
-        """使用ffmpeg下载"""
         ffmpeg_path = _find_ffmpeg()
         if not ffmpeg_path or not os.path.exists(ffmpeg_path):
             self._download_with_http()
@@ -703,8 +668,6 @@ class ReplayDownloadThread(QThread):
 
 
 class LiveTab(QWidget):
-    """直播功能 Tab 页"""
-
     _query_done_signal = pyqtSignal(bool, object)
     _stream_done_signal = pyqtSignal(bool, object)
     _record_error_signal = pyqtSignal(str)
@@ -735,7 +698,6 @@ class LiveTab(QWidget):
         self._error_signal.connect(self._on_error_msg)
 
     def _load_cookie_txt(self):
-        """从 cookie.txt 读取完整登录 cookie"""
         cookies = {}
         csrf_token = ""
         cookie_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookie.txt")
@@ -759,7 +721,6 @@ class LiveTab(QWidget):
         return cookies, csrf_token
 
     def _get_cookies_from_parent(self):
-        """合并主窗口 parser 与 cookie.txt 的 cookie，确保登录态完整"""
         cookies = {}
         csrf_token = ""
         sources = []
@@ -802,7 +763,6 @@ class LiveTab(QWidget):
         return cookies, csrf_token, "+".join(sources) if sources else "none"
 
     def _init_parser(self):
-        """初始化直播解析器"""
         if LiveParser is None:
             return
         cookies, csrf_token, source = self._get_cookies_from_parent()
@@ -810,7 +770,6 @@ class LiveTab(QWidget):
         logger.info(f"直播Tab初始化，来源={source}, Cookie字段数: {len(cookies)}")
 
     def _refresh_cookies(self):
-        """刷新直播解析器的Cookie"""
         if not self.live_parser:
             return
         cookies, csrf_token, source = self._get_cookies_from_parent()
@@ -819,12 +778,10 @@ class LiveTab(QWidget):
             logger.info(f"直播Tab Cookie已刷新，来源={source}, 字段数: {len(cookies)}")
 
     def _init_network(self):
-        """初始化网络管理器"""
         self.network_manager = QNetworkAccessManager()
         self._pending_covers = {}
 
     def _init_ui(self):
-        """初始化UI"""
         main_layout = QVBoxLayout(self)
         main_layout.setSpacing(scale(2))
         main_layout.setContentsMargins(scale(0), scale(0), scale(0), scale(0))
@@ -985,7 +942,6 @@ class LiveTab(QWidget):
         return scroll
 
     def _query_room_info(self):
-        """查询直播间信息"""
         raw_input = self.room_id_input.text().strip()
         if not raw_input:
             QMessageBox.warning(self, "提示", "请输入房间号")
@@ -1046,7 +1002,6 @@ class LiveTab(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_query_done(self, success, data):
-        """查询完成回调"""
         logger.info(f"_on_query_done 被调用: success={success}")
         self.query_btn.setEnabled(True)
         if not success:
@@ -1078,11 +1033,9 @@ class LiveTab(QWidget):
             self.status_label.setText(f"显示失败: {e}")
 
     def _on_error_msg(self, msg):
-        """通用错误消息处理"""
         self.status_label.setText(msg)
 
     def _load_cover_image(self, url):
-        """异步加载封面图"""
         if not url:
             return
         try:
@@ -1094,7 +1047,6 @@ class LiveTab(QWidget):
             logger.warning(f"加载封面失败: {e}")
 
     def _on_cover_loaded(self, reply):
-        """封面图加载完成"""
         label = self._pending_covers.pop(reply, None)
         if not label:
             reply.deleteLater()
@@ -1112,7 +1064,6 @@ class LiveTab(QWidget):
             reply.deleteLater()
 
     def _get_live_stream(self):
-        """获取直播流"""
         if not hasattr(self, '_current_room_data') or not self._current_room_data:
             QMessageBox.warning(self, "提示", "请先查询直播间信息")
             return
@@ -1151,7 +1102,6 @@ class LiveTab(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_stream_done(self, success, data):
-        """获取直播流完成"""
         try:
             self.get_stream_btn.setEnabled(True)
             if not success:
@@ -1218,7 +1168,6 @@ class LiveTab(QWidget):
             self.status_label.setText(f"显示失败: {e}")
 
     def _copy_stream_url(self):
-        """复制流URL到剪贴板"""
         url = getattr(self, '_current_stream_url', '')
         if not url:
             QMessageBox.warning(self, "提示", "没有可复制的URL")
@@ -1228,7 +1177,6 @@ class LiveTab(QWidget):
         self.status_label.setText("URL已复制到剪贴板")
 
     def _play_in_stream_player(self):
-        """在流媒体播放器中查看"""
         url = getattr(self, '_current_stream_url', '')
         if not url:
             QMessageBox.warning(self, "提示", "请先获取直播流URL")
@@ -1395,13 +1343,11 @@ class LiveTab(QWidget):
         return scroll
 
     def _browse_save_path(self):
-        """浏览保存路径"""
         path = QFileDialog.getExistingDirectory(self, "选择保存目录", self.save_path_input.text())
         if path:
             self.save_path_input.setText(path)
 
     def _start_recording(self):
-        """开始录制"""
         room_id = self.record_room_input.text().strip()
         if not room_id:
             QMessageBox.warning(self, "提示", "请输入房间号")
@@ -1458,7 +1404,6 @@ class LiveTab(QWidget):
                 self._on_record_error("未获取到可用的直播流")
                 return
             if format_type == "flv" and picked.get("format") != "flv":
-                # 该场直播没有 FLV 源，自动退回 HLS 录制
                 format_type = "hls"
                 platform = "h5"
             stream_url = picked["url"]
@@ -1503,7 +1448,6 @@ class LiveTab(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_record_error(self, msg):
-        """录制错误回调"""
         self._record_error_signal.emit(msg)
 
     def _on_record_error_main(self, msg):
@@ -1516,11 +1460,9 @@ class LiveTab(QWidget):
         self._cleanup_recording_session()
 
     def _start_ffmpeg_record(self, stream_url, output_path, format_type, duration):
-        """启动 ffmpeg 录制"""
         self._start_record_signal.emit(stream_url, output_path, format_type, duration)
 
     def _do_start_record(self, stream_url, output_path, format_type, duration):
-        """主线程：启动录制线程 + 注册托盘会话 + 发送通知"""
         info = getattr(self, '_pending_record_info', {})
         room_id = info.get("room_id", self.record_room_input.text().strip())
         title = info.get("title", f"直播间 {room_id}")
@@ -1568,7 +1510,6 @@ class LiveTab(QWidget):
         self.record_status_label.setStyleSheet(scale_style("font-size: 14px; font-weight: bold; color: #28a745;"))
 
     def _register_recording_to_parent(self, room_id, title, output_path):
-        """通过父窗口注册到录播工具托盘，并发送气泡通知"""
         parent = self.parent_window
         tray = getattr(parent, 'recording_tray', None) if parent else None
 
@@ -1588,7 +1529,6 @@ class LiveTab(QWidget):
                 "可通过系统托盘的「录播工具」图标控制。")
 
     def _cleanup_recording_session(self):
-        """清理当前录制会话"""
         sid = self._recording_session_id
         if not sid:
             return
@@ -1629,7 +1569,6 @@ class LiveTab(QWidget):
         self._cleanup_recording_session()
 
     def _stop_recording(self):
-        """停止录制"""
         any_stopped = False
         for tid, t in list(self.record_threads.items()):
             if t.isRunning():
@@ -1643,7 +1582,6 @@ class LiveTab(QWidget):
             self.record_status_label.setText("正在停止...")
 
     def _pause_recording(self):
-        """暂停/继续录制"""
         running = [t for t in self.record_threads.values() if t.isRunning()]
         if not running:
             return
@@ -1677,7 +1615,6 @@ class LiveTab(QWidget):
                     tray.resume_session(sid)
 
     def handle_tray_stop(self, session_id):
-        """父窗口转发的：托盘请求停止录制"""
         for rid, t in self.record_threads.items():
             if t.isRunning():
                 t.stop()
@@ -1686,7 +1623,6 @@ class LiveTab(QWidget):
         self.record_status_label.setText("正在停止...")
 
     def handle_tray_pause(self, session_id):
-        """父窗口转发的：托盘请求暂停录制"""
         for rid, t in self.record_threads.items():
             if t.isRunning():
                 t.pause()
@@ -1697,7 +1633,6 @@ class LiveTab(QWidget):
         self.record_status_label.setStyleSheet(scale_style("font-size: 14px; font-weight: bold; color: #ffc107;"))
 
     def handle_tray_resume(self, session_id):
-        """父窗口转发的：托盘请求继续录制"""
         for rid, t in self.record_threads.items():
             if t.isRunning() and t._pause_flag:
                 t.resume()
@@ -1832,7 +1767,6 @@ class LiveTab(QWidget):
         return scroll
 
     def _load_replay_list(self):
-        """加载自己的回放列表"""
         if not self.live_parser:
             QMessageBox.warning(self, "提示", "直播解析器未初始化")
             return
@@ -1870,7 +1804,6 @@ class LiveTab(QWidget):
             self.status_label.setText(f"共 {len(replay_list)} 条回放记录")
 
     def _populate_replay_table(self, replay_list):
-        """填充回放表格"""
         self.replay_table.setRowCount(0)
         if not replay_list:
             return
@@ -1924,7 +1857,6 @@ class LiveTab(QWidget):
             self._replay_data[replay_id] = replay
 
     def _filter_replay_table(self):
-        """按搜索关键词过滤回放表格"""
         all_list = getattr(self, '_replay_all_list', []) or []
         keyword = self.replay_search_input.text().strip().lower()
         if not keyword:
@@ -1943,7 +1875,6 @@ class LiveTab(QWidget):
         self.status_label.setText(f"过滤结果：{len(filtered)} / {len(all_list)} 条回放记录")
 
     def _show_replay_context_menu(self, pos):
-        """回放表格右键菜单"""
         from PyQt5.QtWidgets import QApplication
         item = self.replay_table.itemAt(pos)
         if not item:
@@ -1989,7 +1920,6 @@ class LiveTab(QWidget):
             self._download_replay(replay, 0)
 
     def _extract_uid_from_text(self, text):
-        """从UID数字或B站主页链接中提取UID"""
         text = text.strip()
         if not text:
             return None
@@ -2005,7 +1935,6 @@ class LiveTab(QWidget):
         return None
 
     def _load_other_replay(self):
-        """查询他人回放"""
         from PyQt5.QtWidgets import QInputDialog
         text, ok = QInputDialog.getText(self, "查询他人回放", "请输入主播UID或主页链接:")
         if not ok or not text.strip():
@@ -2028,7 +1957,6 @@ class LiveTab(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _download_replay(self, replay_info, content_type=0):
-        """下载回放"""
         replay_id = replay_info.get("replay_id")
         live_key = replay_info.get("live_key", "")
         title = replay_info.get("title", f"replay_{replay_id}")
@@ -2068,7 +1996,6 @@ class LiveTab(QWidget):
         threading.Thread(target=worker, daemon=True).start()
 
     def _play_replay(self, replay_info):
-        """在流媒体播放器中播放回放"""
         replay_id = replay_info.get("replay_id")
         live_key = replay_info.get("live_key", "")
         title = replay_info.get("title", "回放")
@@ -2146,7 +2073,6 @@ class LiveTab(QWidget):
         self.replay_download_thread.start()
 
     def _auto_retry_replay(self, save_path, title):
-        """自动重试回放下载"""
         if self.replay_download_thread and self.replay_download_thread.isRunning():
             return
         self.replay_dl_status.setText("自动重试获取回放下载链接...")
@@ -2171,20 +2097,17 @@ class LiveTab(QWidget):
         self.replay_dl_status.setText(f"下载错误: {msg}")
 
     def _cancel_replay_download(self):
-        """取消回放下载"""
         if self.replay_download_thread and self.replay_download_thread.isRunning():
             self.replay_download_thread.stop()
             self.replay_cancel_btn.setEnabled(False)
             self.replay_dl_status.setText("正在取消下载...")
 
     def _browse_replay_save_path(self):
-        """浏览回放保存路径"""
         path = QFileDialog.getExistingDirectory(self, "选择保存目录", self.replay_save_path_input.text())
         if path:
             self.replay_save_path_input.setText(path)
 
     def cleanup(self):
-        """清理资源"""
         for rid, t in self.record_threads.items():
             if t.isRunning():
                 t.stop()

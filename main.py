@@ -27,7 +27,7 @@ def _fatal_error_dialog(title, message):
         from PyQt5.QtCore import Qt
         from PyQt5 import QtCore
     except Exception:
-        return False  #无PyQt
+        return False
 
     app = QApplication.instance()
     if app is None:
@@ -165,7 +165,6 @@ def _fatal_error_exit(title, message):
             if _on_main_thread and _fatal_error_dialog(title, message):
                 pass
             else:
-                # 非主线程创建 QDialog 不可靠，改用系统原生弹框
                 import ctypes
                 ctypes.windll.user32.MessageBoxW(None, str(message)[:1800], title, 0x10)
         except Exception:
@@ -207,7 +206,6 @@ if IS_WINDOWS:
         _qt_resources_dir = os.path.join(_internal_dir, 'PyQt5', 'Qt5', 'resources')
         _qt_plugins_dir = os.path.join(_internal_dir, 'PyQt5', 'Qt5', 'plugins')
 
-        # 设Qt插件路径防报错
         _platforms_dir = os.path.join(_qt_plugins_dir, 'platforms')
         if os.path.isdir(_platforms_dir):
             os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = _platforms_dir
@@ -229,9 +227,6 @@ if IS_WINDOWS:
             os.environ['QTWEBENGINE_RESOURCES_PATH'] = _qt_resources_dir
 
         if os.path.isdir(_qt_bin_dir):
-            # 不使用 --single-process：QtWebEngine 的渲染进程会和主进程共用，
-            # 验证码页面一旦崩溃会直接带走整个应用。保留 no-sandbox/disable-gpu
-            # 兼容现有环境，让 WebEngine 使用独立渲染进程。
             os.environ['QTWEBENGINE_CHROMIUM_FLAGS'] = '--no-sandbox --disable-gpu'
 
         if _is_msix_environment():
@@ -315,7 +310,6 @@ def _global_exception_hook(exc_type, exc_value, exc_tb):
         pass
 
 def _install_print_bridge():
-    """窗口模式下 sys.stdout 为 None，print 会被静默丢弃；统一转投日志，保证可留痕、可排查。"""
     try:
         if sys.stdout is not None and sys.stderr is not None:
             return
@@ -477,7 +471,6 @@ if __name__ == "__main__":
             from ctypes import wintypes
 
             def _find_windows_by_title_prefixes(prefixes):
-                """按标题前缀查找可见窗口，返回hwnd或None"""
                 hwnd_found = [None]
                 try:
                     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -510,7 +503,6 @@ if __name__ == "__main__":
                     return False
 
             def _enum_instance_pids():
-                """枚举与本进程同名的其他实例PID"""
                 pids = []
                 if not getattr(sys, 'frozen', False):
                     return pids
@@ -530,7 +522,7 @@ if __name__ == "__main__":
                         ]
                     exe_name = os.path.basename(sys.executable).lower()
                     kernel32 = ctypes.windll.kernel32
-                    snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+                    snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)
                     if snap and snap != ctypes.c_void_p(-1).value and snap != -1:
                         entry = PROCESSENTRY32W()
                         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
@@ -590,8 +582,8 @@ if __name__ == "__main__":
 
             def _activate_window(hwnd):
                 try:
-                    ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                    ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                    ctypes.windll.user32.ShowWindow(hwnd, 9)
+                    ctypes.windll.user32.ShowWindow(hwnd, 5)
                     ctypes.windll.user32.BringWindowToTop(hwnd)
                     ctypes.windll.user32.SetForegroundWindow(hwnd)
                 except Exception:
@@ -602,7 +594,6 @@ if __name__ == "__main__":
                     _user32 = ctypes.windll.user32
                     _text = "程序已经在运行，已为你切换到已打开的窗口。"
                     _title = "提示"
-                    # MB_ICONINFORMATION(0x40) | MB_SETFOREGROUND(0x10000) | MB_TOPMOST(0x40000)
                     _flags = 0x40 | 0x10000 | 0x40000
                     try:
                         _user32.MessageBoxTimeoutW(None, _text, _title, _flags, 0, 2500)
@@ -623,7 +614,6 @@ if __name__ == "__main__":
                     time.sleep(0.25)
                     _INSTANCE_MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, _mutex_name)
                     _last_error = ctypes.windll.kernel32.GetLastError()
-                # 旧实例超过 10 秒还不走：按进程名清掉再接管
                 if _last_error == 183:
                     for _pid in _enum_instance_pids():
                         try:
@@ -668,7 +658,7 @@ if __name__ == "__main__":
                     sys.exit(0)
                 for _pid in _old_pids:
                     try:
-                        _h = ctypes.windll.kernel32.OpenProcess(1, False, _pid)  # PROCESS_TERMINATE
+                        _h = ctypes.windll.kernel32.OpenProcess(1, False, _pid)
                         if _h:
                             ctypes.windll.kernel32.TerminateProcess(_h, 1)
                             ctypes.windll.kernel32.CloseHandle(_h)
@@ -689,7 +679,6 @@ if __name__ == "__main__":
         except Exception:
             pass
 
-    # 证书安装改为用户显式操作，启动时不写系统根证书库
 
     try:
         import time
@@ -857,7 +846,6 @@ if __name__ == "__main__":
         component_thread.start()
         progress_timer_start = time.time()
         def poll_component_progress():
-            # 30秒超时不再等待
             if components_ready.is_set() or time.time() - progress_timer_start > 30:
                 if not components_ready.is_set():
                     try:
@@ -1334,7 +1322,6 @@ if __name__ == "__main__":
                 pass
         sys.excepthook = excepthook
 
-        # 心跳+看门狗防卡死
         _heartbeat = [time.time()]
 
         def _update_heartbeat():
@@ -1358,8 +1345,6 @@ if __name__ == "__main__":
                     injected_at = None
                     continue
 
-                # 启动阶段主线程忙于构建窗口属正常，注入异常会打断启动；
-                # 已弹出致命错误框时同样不再注入，避免掩盖真实错误
                 if not _STARTUP_STATE['window_visible'] or _STARTUP_STATE['fatal_dialog']:
                     injected_at = None
                     if elapsed > 30 and int(elapsed) % 30 == 0:
@@ -1436,11 +1421,11 @@ if __name__ == "__main__":
                 except Exception:
                     _visible = False
                 if _visible:
-                    return  # 窗口已显示看门狗退役
+                    return
                 if _STARTUP_STATE['fatal_dialog']:
-                    return  # 已弹出致命错误框，真实原因已在其中显示，不再重复误报
+                    return
                 if _STARTUP_STATE['constructing']:
-                    continue  # 正在构建主窗口，主线程在加载界面与网络数据，不判定为启动失败
+                    continue
                 if time.time() - _t0 > _deadline:
                     _dumps = []
                     try:

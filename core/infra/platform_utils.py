@@ -52,7 +52,6 @@ def subprocess_no_window_kwargs():
 
 
 def subprocess_low_priority_kwargs():
-    """返回低优先级子进程的创建参数，用于ffmpeg等CPU密集型任务，降低CPU噪音但不降速"""
     if IS_WINDOWS and _NO_WINDOW_USABLE:
         return {'creationflags': subprocess.CREATE_NO_WINDOW | 0x00004000}
     if IS_WINDOWS:
@@ -410,7 +409,6 @@ def detect_gpu():
 
 
 def has_non_ascii(path):
-    """检测路径是否包含非ASCII字符"""
     if not path:
         return False
     return any(ord(c) > 127 for c in path)
@@ -444,7 +442,6 @@ def to_short_path(path):
 
 
 def _is_usable_dir(path):
-    """目录是否存在、可写、且不依赖中文路径。"""
     if not path:
         return False
     try:
@@ -462,7 +459,6 @@ def _is_usable_dir(path):
 
 
 def _resolve_ascii_candidate(path):
-    """返回可用的 ASCII 路径，不可用则返回 None。"""
     if not path:
         return None
     try:
@@ -480,7 +476,6 @@ def _resolve_ascii_candidate(path):
 
 
 def open_path(path):
-    """用系统默认程序打开文件或目录。"""
     if not path:
         return False
     path = os.path.normpath(path)
@@ -529,7 +524,6 @@ def reveal_in_file_manager(path, select=False):
 
 
 def open_terminal(command=None, path=None):
-    """打开一个终端窗口。"""
     try:
         if IS_WINDOWS:
             if command:
@@ -568,7 +562,6 @@ def open_terminal(command=None, path=None):
 
 
 def kill_process_tree(pid, timeout=5):
-    """强制结束进程及其子进程。返回 bool。"""
     if not pid:
         return False
     try:
@@ -618,7 +611,6 @@ def popen_new_session_kwargs():
 
 
 def shutdown_system(delay_seconds=60, reason=""):
-    """安排系统关机。各平台使用各自的命令。返回 (ok, message)。"""
     try:
         if IS_WINDOWS:
             args = ['shutdown', '/s', '/t', str(int(delay_seconds))]
@@ -647,7 +639,6 @@ def shutdown_system(delay_seconds=60, reason=""):
 
 
 def set_process_priority_low(pid=None):
-    """把当前进程或指定进程降到低优先级。返回 bool。"""
     try:
         if IS_WINDOWS:
             import ctypes
@@ -691,7 +682,6 @@ def available_memory_bytes():
 
 
 def cpu_count():
-    """逻辑 CPU 数，失败回退 2。"""
     try:
         return max(1, os.cpu_count() or 2)
     except Exception:
@@ -760,7 +750,6 @@ def native_notify(title, message, urgency='normal', subtitle=''):
 
 
 def notification_backend():
-    """返回当前平台可用的通知后端名，便于界面显示与自查。"""
     if IS_WINDOWS:
         try:
             import winsdk  # noqa: F401
@@ -775,7 +764,6 @@ def notification_backend():
 
 
 def beep(kind='info'):
-    """播放一声系统提示音。各平台实现不同，失败静默返回 False。"""
     try:
         if IS_WINDOWS:
             import winsound

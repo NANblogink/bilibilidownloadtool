@@ -69,22 +69,22 @@ def _json_dumps(obj, ensure_ascii=False, indent=None):
 
 
 _QUALITY_VIDEO_BITRATE_BPS = {
-    6: 150000,      # 240P
-    16: 300000,     # 360P
-    32: 600000,     # 480P
-    64: 1200000,    # 720P
-    74: 1800000,    # 720P60 高帧率
-    80: 1800000,    # 1080P
-    100: 1800000,   # 1080P 智能修复
-    112: 3000000,   # 1080P+
-    116: 3500000,   # 1080P60 高帧率
-    120: 6000000,   # 4K
-    125: 5000000,   # 4K 高码率
-    126: 6000000,   # 杜比视界
-    127: 15000000,  # 8K
+    6: 150000,
+    16: 300000,
+    32: 600000,
+    64: 1200000,
+    74: 1800000,
+    80: 1800000,
+    100: 1800000,
+    112: 3000000,
+    116: 3500000,
+    120: 6000000,
+    125: 5000000,
+    126: 6000000,
+    127: 15000000,
 }
-_DEFAULT_VIDEO_BITRATE_BPS = 900000   # 未知画质兜底
-_DEFAULT_AUDIO_BITRATE_BPS = 128000   # 标准音质 128K
+_DEFAULT_VIDEO_BITRATE_BPS = 900000
+_DEFAULT_AUDIO_BITRATE_BPS = 128000
 
 
 def estimate_download_size_mb(total_sec, qn=None,
@@ -112,7 +112,6 @@ def estimate_download_size_mb(total_sec, qn=None,
             except (TypeError, ValueError):
                 v_bps = 0
         if v_bps <= 0:
-            # 未指定/自动 => 取最高画质
             _vals = []
             for _v in video_bandwidth.values():
                 try:
@@ -147,14 +146,11 @@ KID_REGEX = {
 }
 
 KID_CACHE = {}
-KID_CACHE_EXPIRY = 3600  # 1小时
-# 多线程并发访问保护
+KID_CACHE_EXPIRY = 3600
 KID_CACHE_LOCK = threading.Lock()
 
-# DRM缓存防重请求
 DRM_KEY_CACHE = {}
-DRM_KEY_CACHE_EXPIRY = 3600  # DRM密钥有效期较长
-# 多线程并发访问保护
+DRM_KEY_CACHE_EXPIRY = 3600
 DRM_KEY_CACHE_LOCK = threading.Lock()
 
 
@@ -170,7 +166,6 @@ def _decode_subprocess_output(data):
 
 
 class SimpleBiliDRM:
-    # DRM请求超时秒数
     _REQUEST_TIMEOUT = 15
 
     def __init__(self):
@@ -287,7 +282,6 @@ class SimpleBiliDRM:
             logger.warning(f"KID规范化后非合法hex，跳过缓存：{cache_key!r}")
             cache_key = None
 
-        # 读缓存加锁防并发
         if cache_key is not None:
             with DRM_KEY_CACHE_LOCK:
                 if cache_key in DRM_KEY_CACHE:
@@ -338,7 +332,7 @@ class SimpleBiliDRM:
                 raise Exception(f"ckc响应过短: {len(ckc_bytes)}字节（最小需要{_MIN_CKC_LEN}字节）")
 
             offset = 12
-            offset += 4  # time_bytes
+            offset += 4
             iv = ckc_bytes[offset:offset+16]
             offset += 16
             data_len = int.from_bytes(ckc_bytes[offset:offset+4], 'big')
@@ -491,13 +485,11 @@ class BilibiliParser:
         threading.Thread(target=self._init_session_network, daemon=True).start()
     
     def _wait_session_ready(self, timeout=None):
-        """等待session网络初始化完成"""
         if not self._session_ready.is_set():
             logger.debug("等待session网络初始化...")
             self._session_ready.wait(timeout=timeout)
     
     def _init_session_lightweight(self):
-        """轻量级session初始化"""
         headers = self.config.get_headers()
         self.session.headers.clear()
         self.session.headers.update(headers)
@@ -510,8 +502,8 @@ class BilibiliParser:
         if self.csrf_token:
             self.session.headers.update({'X-CSRF-Token': self.csrf_token})
         
-        self.session.proxies = {}  # 强制禁用代理
-        self.session.trust_env = False  # 不读代理直连
+        self.session.proxies = {}
+        self.session.trust_env = False
 
         self.load_browser_env()
 
@@ -528,7 +520,6 @@ class BilibiliParser:
             threading.Thread(target=_gen_ticket, daemon=True).start()
     
     def _init_session_network(self):
-        """session网络初始化，在后台线程中执行"""
         try:
             _need_server_buvid3 = True
             for key in self.session.cookies.keys():
@@ -604,7 +595,6 @@ class BilibiliParser:
                 thread.start()
     
     def _setup_old_paths(self):
-        """使用旧的路径设置逻辑"""
         import sys
         if hasattr(sys, '_MEIPASS'):
             self.bento4_dir = os.path.join(self.current_dir, 'bento4', 'bin')
@@ -616,7 +606,6 @@ class BilibiliParser:
         self._check_and_fix_paths()
     
     def _check_and_fix_paths(self):
-        """检查必要工具是否存在，尝试多个可能的路径"""
         import sys
         
         exe_dir = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else None
@@ -672,7 +661,6 @@ class BilibiliParser:
             logger.warning("未找到FFmpeg工具，视频处理功能可能无法正常工作")
     
     def check_tools_exist(self):
-        """检查所有必要工具是否存在，返回状态字典"""
         status = {
             'ffmpeg': {
                 'exists': os.path.exists(self.ffmpeg_local),
@@ -690,7 +678,6 @@ class BilibiliParser:
         return status
 
     def _init_session(self):
-        """完整的session初始化"""
         self._session_ready.clear()
         self._init_session_lightweight()
         self._init_session_network()
@@ -768,7 +755,7 @@ class BilibiliParser:
                 need_update = (
                     time.time() - self.wbi_sign.wbi_update_time > 86400
                     or not _img_key
-                    or _img_key == 'img_key'  # 无效默认值
+                    or _img_key == 'img_key'
                 )
                 if need_update:
                     if self._get_wbi_keys():
@@ -940,7 +927,7 @@ class BilibiliParser:
                             value = item.get('value', '')
                             if self._is_valid_cookie_kv(name, value):
                                 cookies[name.strip()] = value.strip()
-                            elif name:  # 有key但验证失败
+                            elif name:
                                 logger.warning(f"加载到无效cookie被跳过: key={str(name)[:30]}..., value长度={len(str(value))}")
                     else:
                         for item in cookie_data:
@@ -1058,7 +1045,6 @@ class BilibiliParser:
                 user_info = {}
             if user_info.get('success'):
                 break
-            # cookie延迟重试
             time.sleep(0.6 + attempt * 0.4)
 
         logger.info(
@@ -1114,7 +1100,6 @@ class BilibiliParser:
         return os.path.join(os.path.dirname(self.cookie_path), "browser_env.json")
 
     def save_browser_env(self, cookies_dict, user_agent=None, extra_headers=None):
-        """保存验证通过的 WebEngine 完整浏览器环境，下次请求时复用同一套指纹。"""
         try:
             import json as _json
             env = {
@@ -1131,7 +1116,6 @@ class BilibiliParser:
             return False
 
     def load_browser_env(self):
-        """加载浏览器环境并注入到当前 session，使 requests 伪装成验证过的浏览器。"""
         try:
             p = self._browser_env_path()
             if not os.path.exists(p):
@@ -1162,10 +1146,8 @@ class BilibiliParser:
             return False
 
     def _is_valid_cookie_kv(self, key, value):
-        """检查cookie键值对是否有效，过滤被日志等数据污染的脏数据"""
         if not isinstance(key, str) or not isinstance(value, str):
             return False
-        # 键名须英文数字下划线
         if not key or len(key) > 100 or not re.match(r'^[a-zA-Z0-9_]+$', key):
             return False
         if '\n' in value or '\r' in value or '| DEBUG' in value or '| INFO' in value or '| WARNING' in value or '| ERROR' in value:
@@ -1231,12 +1213,10 @@ class BilibiliParser:
     _api_cache = {}
     _cache_expiry = 300
     _cache_max_size = 100
-    # 多线程并发访问保护
     _api_cache_lock = threading.Lock()
     
     def _api_request(self, url, timeout=None, max_retries=None, use_wbi=False, params=None, use_cache=True, extra_headers=None, with_dm_params=True):
         try:
-            # 读配置的超时与重试
             if timeout is None:
                 timeout = self.config.get_app_setting("network_timeout", 15) if self.config else 15
                 try:
@@ -1449,7 +1429,6 @@ class BilibiliParser:
     _interval_lock = threading.Lock()
 
     def _enforce_request_interval(self):
-        # 加锁保证多线程并发解析时仍维持全局请求间隔，避免瞬时突发触发风控
         with self._interval_lock:
             now = time.time()
             elapsed = now - self._last_request_time
@@ -1465,7 +1444,7 @@ class BilibiliParser:
                     logger.debug(f"使用缓存的API响应: {cache_key}")
                     return cached['data']
                 else:
-                    del self._api_cache[cache_key]  # 缓存过期
+                    del self._api_cache[cache_key]
         return None
 
     def _cache_api_response(self, cache_key, data):
@@ -1485,7 +1464,6 @@ class BilibiliParser:
             self._clean_expired_cache_locked()
 
     def _clean_expired_cache_locked(self):
-        # 调用方须已持有缓存锁
         current_time = time.time()
         expired_keys = [key for key, cached in self._api_cache.items()
                       if current_time - cached['timestamp'] >= self._cache_expiry]
@@ -2091,7 +2069,6 @@ class BilibiliParser:
     
     @staticmethod
     def _format_duration(seconds):
-        """将秒数转换为 MM:SS 或 HH:MM:SS"""
         try:
             seconds = int(seconds)
             if seconds < 0:
@@ -2106,7 +2083,6 @@ class BilibiliParser:
             return "00:00"
 
     def _parse_space_video_item(self, item):
-        """将 Web 接口返回的单个视频对象转换为统一字典"""
         return {
             "aid": item.get('aid', ''),
             "bvid": item.get('bvid', ''),
@@ -2124,7 +2100,6 @@ class BilibiliParser:
         }
 
     def _parse_app_space_video_item(self, item, mid):
-        """将 APP 接口返回的单个视频对象转换为统一字典"""
         return {
             "aid": item.get('param', ''),
             "bvid": item.get('bvid', ''),
@@ -2142,7 +2117,6 @@ class BilibiliParser:
         }
 
     def _request_space_videos_web(self, mid, page, ps, use_wbi=True, keyword=""):
-        """请求 Web 端单页空间视频，返回 (success, data/error)"""
         url = "https://api.bilibili.com/x/space/wbi/arc/search" if use_wbi else "https://api.bilibili.com/x/space/arc/search"
         params = {
             "mid": mid,
@@ -2163,7 +2137,6 @@ class BilibiliParser:
         return self._api_request(url, use_wbi=use_wbi, params=params, timeout=15, extra_headers=extra_headers)
 
     def _request_space_videos_app(self, mid, ps=30, aid=None, order="pubdate"):
-        """请求 APP 端空间视频，返回 (success, data/error)"""
         url = "https://app.biliapi.com/x/v2/space/archive/cursor"
         params = {
             "vmid": mid,
@@ -2199,7 +2172,6 @@ class BilibiliParser:
             return False, {"error": str(e)}
 
     def _load_space_videos_app(self, mid, ps=30, load_all=False, cancel_check=None, progress_callback=None):
-        """使用 APP 接口加载空间视频"""
         all_videos = []
         total = 0
         aid = None
@@ -2254,7 +2226,6 @@ class BilibiliParser:
                 time.sleep(0.3)
                 success, data = self._request_space_videos_web(mid, page, ps, use_wbi=False, keyword=keyword)
 
-            # Web失败回退APP（搜索模式不走APP，APP接口不支持keyword，会把整页作品当结果）
             if not success and not keyword:
                 logger.info(f"Web 接口获取失败，回退到 APP 接口：{data.get('error')}")
                 time.sleep(0.3)
@@ -2296,7 +2267,6 @@ class BilibiliParser:
                             progress_callback("已取消加载")
                         break
 
-                    # 翻页间隔，避免连续请求触发 412 风控
                     time.sleep(0.6)
 
                     if progress_callback:
@@ -2329,7 +2299,6 @@ class BilibiliParser:
             return {"success": False, "error": f"获取作品列表失败：{str(e)}"}
 
     def get_space_videos_page(self, mid, page=1, ps=30):
-        """单独加载指定页的空间视频，供 UI 按需加载更多使用"""
         success, data = self._request_space_videos_web(mid, page, ps, use_wbi=True)
         if not success:
             success, data = self._request_space_videos_web(mid, page, ps, use_wbi=False)
@@ -2627,7 +2596,6 @@ class BilibiliParser:
 
             if need_move_output and os.path.exists(actual_output) and os.path.getsize(actual_output) > 0:
                 try:
-                    # 同盘原子移动免双写
                     move_file_no_copy(actual_output, output_path, logger=logger)
                 except Exception as e:
                     logger.error(f"[H264转换] 移动临时文件失败: {e}")
@@ -3144,7 +3112,7 @@ class BilibiliParser:
             
             session = requests.Session()
             session.headers.update(headers)
-            session.proxies = {}  # 强制禁用代理
+            session.proxies = {}
             session.trust_env = False
 
             resp = session.get(url, timeout=10, proxies={})
@@ -3530,7 +3498,6 @@ class BilibiliParser:
         s = str(spec).strip()
         if not s:
             return None, ""
-        # 兼容中文逗号、顿号、空格
         for ch in ('，', '、', ' ', ';', '；'):
             s = s.replace(ch, ',')
         picked = set()
@@ -3555,7 +3522,6 @@ class BilibiliParser:
 
     @staticmethod
     def _ep_number(ep):
-        """从剧集字典中取出用于范围匹配的集号。"""
         for key in ('ep_index', 'index', 'ep', 'page'):
             val = ep.get(key)
             if isinstance(val, int):
@@ -3567,7 +3533,6 @@ class BilibiliParser:
         return None
 
     def _fetch_play_info_with_retry(self, media_type, task, is_tv_mode, retries):
-        """按重试次数获取单集播放信息。"""
         play_info = None
         for retry_idx in range(retries + 1):
             play_info = self._get_play_info(
@@ -3594,7 +3559,6 @@ class BilibiliParser:
         if total == 0:
             return results, cancelled
 
-        # 预热登录态，避免并发首请求重复触发 nav
         try:
             self.get_user_info()
         except Exception:
@@ -3629,7 +3593,6 @@ class BilibiliParser:
             logger.warning(f"并发预取播放信息异常：{str(e)}")
         finally:
             if cancelled:
-                # 用户停止：取消尚未启动的任务，避免停止后仍继续发请求
                 try:
                     executor.shutdown(wait=False, cancel_futures=True)
                 except TypeError:
@@ -3640,7 +3603,6 @@ class BilibiliParser:
 
     @staticmethod
     def _pick_current_episode(full_info, media_id):
-        """单集链接（play/epXXXX）解析时定位到该集，不再一律取第一集。"""
         episodes = (full_info or {}).get('episodes') or []
         if not episodes:
             return {}
@@ -3656,7 +3618,6 @@ class BilibiliParser:
         return episodes[0]
 
     def _build_access_notice(self, media_type, is_charging, info, episodes, play_ok):
-        """依据B站返回的门槛字段（会员标记/课程价格与购买状态/充电标志）判断不可下载内容。"""
         notices = []
         info = info or {}
         episodes = episodes or []
@@ -4057,7 +4018,6 @@ class BilibiliParser:
                         
                         if parse_mode != "video_only" and len(collection) <= 1:
                             logger.info("合集信息只有1集，尝试查找视频所属系列...")
-                            # 复用mid免重请求
                             _owner_mid = None
                             if video_info and video_info.get('owner'):
                                 _owner_mid = video_info.get('owner', {}).get('mid')
@@ -4223,13 +4183,10 @@ class BilibiliParser:
                 logger.info(f"课程集数: {len(collection)}")
                 
                 total_episodes = len(episodes)
-                # 收集范围内集数，统一并发预取播放信息
                 cheese_tasks = []
                 _cheese_limit = None
                 if ep_filter is None:
                     try:
-                        # 只预取前几集用于展示可下载状态，其余集数在用户选中后按需取流，
-                        # 避免课程/长番剧一口气预取几十集把解析拖到几分钟
                         _cheese_limit = min(3, max(1, int(max_episodes)))
                     except (TypeError, ValueError):
                         _cheese_limit = None
@@ -4320,7 +4277,6 @@ class BilibiliParser:
                 _bangumi_limit = None
                 if ep_filter is None:
                     try:
-                        # 同上：长番剧只预取前几集，其余按需取流
                         _bangumi_limit = min(3, max(1, int(max_episodes)))
                     except (TypeError, ValueError):
                         _bangumi_limit = None
@@ -4411,7 +4367,6 @@ class BilibiliParser:
                         collection[i]['permission_denied'] = False
                         collection[i]['has_free_part'] = False
 
-            # 按门槛字段把未预取到的受限集数也标出来，避免列表里显示成可下载
             if media_type == "bangumi" and bangumi_info and not self.get_user_info().get('is_vip'):
                 for _ep in (bangumi_info.get('episodes') or []):
                     if _ep.get('access_label') == "大会员":
@@ -4619,7 +4574,7 @@ class BilibiliParser:
             logger.debug(f"result数据结构：{list(result.keys()) if result else '空'}")
             
             episodes = []
-            ep_sections = {}          # ep对应所属合集标题
+            ep_sections = {}
 
             def _collect(section, section_title=None):
                 got = []
@@ -4678,7 +4633,6 @@ class BilibiliParser:
                     if _st:
                         _ep['section_title'] = _st
 
-            # 兜底取顶层集
             if not episodes:
                 top = result.get('episodes')
                 if isinstance(top, list) and top:
@@ -4801,7 +4755,6 @@ class BilibiliParser:
             raise Exception(f"番剧信息获取失败：{str(e)}")
 
     def _get_pugv_payment_info(self, season_id):
-        """读取课程价格与购买状态，用于解析时直接给出下载门槛。"""
         try:
             params = {"season_id": str(season_id)}
             headers = {'Referer': 'https://www.bilibili.com/cheese/'}
@@ -4854,7 +4807,6 @@ class BilibiliParser:
             else:
                 params = {'season_id': id_value}
 
-            # 先用 pugv season 直连接口（稳定且自带价格/购买状态），避免旧接口超时拖慢解析
             try:
                 _quick_resp = self.session.get(
                     "https://api.bilibili.com/pugv/view/web/season",
@@ -5164,7 +5116,6 @@ class BilibiliParser:
             return folders
         except Exception as e:
             error_msg = str(e)
-            # 避免错误信息重复
             if not error_msg.startswith("获取用户收藏夹失败：") and not error_msg.startswith("获取用户信息失败："):
                 error_msg = f"获取用户收藏夹失败：{error_msg}"
             logger.error(error_msg)
@@ -5286,7 +5237,6 @@ class BilibiliParser:
                 all_items = collection_items.copy()
                 estimated_pages = max(1, (total_count + 19) // 20) if total_count > 0 else 10
                 
-                # 读并发线程数限2~8
                 try:
                     _cfg_threads = self.config.get_app_setting('max_threads', 2) if self.config else 2
                     _cfg_threads = int(_cfg_threads)
@@ -5295,14 +5245,13 @@ class BilibiliParser:
                 fav_workers = max(2, min(_cfg_threads, 8))
                 logger.info(f"收藏夹分页并发获取，线程数={fav_workers}，预估页数={estimated_pages}")
                 
-                # 线程池并发拉取剩余页
                 from concurrent.futures import ThreadPoolExecutor, as_completed
                 import threading as _threading
                 
                 _stop_dispatch = _threading.Event()
                 _completed_count = [0]
                 _counter_lock = _threading.Lock()
-                _empty_page_count = [0]  # 连续空页计数
+                _empty_page_count = [0]
                 
                 def _fetch_one_page(pn):
                     if _cancelled():
@@ -5329,7 +5278,6 @@ class BilibiliParser:
                     max_page_cap = page + estimated_pages
                     futures = set()
 
-                    # 先派首批，每线程一个
                     initial_dispatch = min(fav_workers, max(0, max_page_cap - page))
                     for _ in range(initial_dispatch):
                         if next_page > max_page_cap:
@@ -5832,7 +5780,6 @@ class BilibiliParser:
         except Exception as e:
             logger.error(f"获取完整合集列表失败: {e}")
 
-        # 方案2回退旧合集逻辑
         try:
             all_archives = self._get_season_all_archives(mid, season_id, 999)
             if all_archives:
@@ -5885,7 +5832,6 @@ class BilibiliParser:
                     logger.warning(f"无法获取UP主mid: {bvid}")
                     return []
             
-            # 该接口须WBI签名
             series_url = f"https://api.bilibili.com/x/polymer/web-space/home/seasons_series?mid={mid}&page_num=1&page_size=30"
             success, data = self._api_request(series_url, timeout=8, use_cache=False, use_wbi=True)
             if not success:
@@ -5968,7 +5914,6 @@ class BilibiliParser:
             return []
 
     def _get_series_all_archives(self, mid, series_id, total):
-        """分页获取系列的所有视频"""
         all_archives = []
         page_size = 30
         total_pages = (total + page_size - 1) // page_size
@@ -5991,7 +5936,6 @@ class BilibiliParser:
         return all_archives
 
     def _get_season_all_archives(self, mid, season_id, total):
-        """分页获取合集的所有视频"""
         all_archives = []
         page_size = 30
         total_pages = (total + page_size - 1) // page_size
@@ -6106,7 +6050,6 @@ class BilibiliParser:
             return {"success": False, "error": f"解析分类列表失败：{str(e)}"}
 
     def _parse_space_list_item(self, arc, mid):
-        """把合集/系列接口返回的条目转换为与空间视频列表一致的结构"""
         stat = arc.get('stat') or {}
         try:
             duration = int(arc.get('duration', 0) or 0)
@@ -6243,7 +6186,7 @@ class BilibiliParser:
                 params = {
                     'cid': cid,
                     'bvid': bvid,
-                    'qn': 127,  # 请求最高画质
+                    'qn': 127,
                     'fnval': fnval,
                     'fnver': fnver,
                     'fourk': 1,
@@ -6409,7 +6352,7 @@ class BilibiliParser:
             quality_map = self.config.get_quality_map()
             
             VIP_ONLY_QN = [74, 100, 112, 116, 125, 126, 127]
-            LOGIN_REQUIRED_QN = []  # try_look已解决
+            LOGIN_REQUIRED_QN = []
 
             def is_quality_available(qn, is_login, is_vip):
                 if qn in VIP_ONLY_QN:
@@ -6436,7 +6379,6 @@ class BilibiliParser:
             _declared_ms = 0
             _avail_ms = 0
             _is_truncated = False
-            # 真实码率采集：视频 {qn: bit/s}，音频 bit/s
             _video_bandwidth = {}
             _video_bw_codec = {}
             _audio_bandwidth = 0
@@ -6474,7 +6416,6 @@ class BilibiliParser:
                 }
 
                 def _pick_best_audio_url(url_list):
-                    """从URL列表中选择最稳定的CDN域名"""
                     if not url_list:
                         return ''
                     _avoid = ['mcdn.bilivideo.cn']
@@ -6485,7 +6426,6 @@ class BilibiliParser:
                     return _sorted_urls[0].strip().strip('`')
 
                 def _parse_audio_stream(audio_item):
-                    """解析单个音频流，返回(audio_id, audio_url)或None"""
                     audio_id = audio_item.get('id', 0)
                     try:
                         _ab = int(audio_item.get('bandwidth') or 0)
@@ -6605,7 +6545,7 @@ class BilibiliParser:
                     
                     for video in data_source['dash']['video']:
                         qn = video.get('id', 0)
-                        codecid = video.get('codecid', 7)  # 默认AVC
+                        codecid = video.get('codecid', 7)
                         codec_name = codec_id_map.get(codecid, f"编码{codecid}")
                         quality_name = quality_map.get(qn, f"未知画质({qn})")
 
@@ -6639,15 +6579,14 @@ class BilibiliParser:
                             continue
 
                         
-                        _PREFERRED_HOSTS = ['bilivideo.com']  # 官方CDN最稳定
-                        _AVOID_HOSTS = ['mcdn.bilivideo.cn']   # 移动镜像CDN不稳定
+                        _PREFERRED_HOSTS = ['bilivideo.com']
+                        _AVOID_HOSTS = ['mcdn.bilivideo.cn']
 
                         def _pick_best_url(url_list):
-                            """从URL列表中选择最稳定的CDN域名"""
                             if not url_list:
                                 return ''
                             _sorted_urls = sorted(url_list, key=lambda u: (
-                                any(m in u for m in _AVOID_HOSTS),  # 避免mcdn排最后
+                                any(m in u for m in _AVOID_HOSTS),
                                 -u.count('bilivideo.com')
                             ))
                             return _sorted_urls[0].strip().strip('`')
@@ -6681,7 +6620,6 @@ class BilibiliParser:
                             if not kid:
                                 cache_key = f"{bvid}_{cid}"
                                 
-                                # 查缓存加锁防并发冲突
                                 with KID_CACHE_LOCK:
                                     if cache_key in KID_CACHE:
                                         cached_kid, timestamp = KID_CACHE[cache_key]
@@ -6736,7 +6674,6 @@ class BilibiliParser:
                     if not kid:
                         cache_key = f"{bvid}_{cid}"
                         
-                        # 查缓存加锁防并发冲突
                         with KID_CACHE_LOCK:
                             if cache_key in KID_CACHE:
                                 cached_kid, timestamp = KID_CACHE[cache_key]
@@ -7920,10 +7857,8 @@ class BilibiliParser:
                 )
         except Exception as _e:
             logger.debug(f"按下载盘解析临时目录失败，回退 safe_temp_dir: {_e}")
-        # 回退初始临时目录
         if not temp_dir:
             temp_dir = getattr(self, "safe_temp_dir", None)
-        # 最后回退程序temp
         if not temp_dir:
             temp_dir = os.path.join(work_dir, "temp")
         try:
@@ -7962,7 +7897,7 @@ class BilibiliParser:
             
             session = self._get_download_session(headers)
 
-            CHUNK_THRESHOLD = 2 * 1024 * 1024   # 2MB以上就启用分片
+            CHUNK_THRESHOLD = 2 * 1024 * 1024
             use_chunked = False
             total_file_size = 0
             try:
@@ -7970,11 +7905,11 @@ class BilibiliParser:
             except Exception:
                 _mt = 4
             if _mt >= 3:
-                CHUNK_COUNT = 1   # 多任务并发不再分片
+                CHUNK_COUNT = 1
             elif _mt == 2:
                 CHUNK_COUNT = 2
             else:
-                CHUNK_COUNT = 4   # 单任务用4分片提速
+                CHUNK_COUNT = 4
 
             if not isinstance(url, list):
                 try:
@@ -8001,7 +7936,7 @@ class BilibiliParser:
 
                 if use_chunked and total_file_size > 0:
                     if total_file_size < 5 * 1024 * 1024:
-                        CHUNK_COUNT = 1   # 小于5MB不分行
+                        CHUNK_COUNT = 1
                     logger.info(f"文件大小{total_file_size/1024/1024:.1f}MB，启用{CHUNK_COUNT}分片并发下载（max_threads={_mt}）")
 
             if use_chunked and total_file_size > 0:
@@ -8023,13 +7958,12 @@ class BilibiliParser:
                     'cumulative_size': 0,
                     'chunk_progresses': [0] * CHUNK_COUNT,
                     'chunk_sizes': [r[1] - r[0] + 1 for r in ranges],
-                    'last_callback_overall': -1  # 记上次进度值避免重复
+                    'last_callback_overall': -1
                 }
                 chunk_results = [None] * CHUNK_COUNT
                 chunked_failed = False
 
                 def _download_chunk(chunk_url, chunk_path, chunk_headers, chunk_index, chunk_start, chunk_end):
-                    """下载单个分片"""
                     ch_session = requests.Session()
                     ch_session.trust_env = False
                     ch_session.headers.update(chunk_headers)
@@ -8056,7 +7990,6 @@ class BilibiliParser:
                             resp.raise_for_status()
                             logger.info(f"分片{chunk_index}开始下载: bytes={cur_start}-{chunk_end} (已续传 {chunk_downloaded/1024/1024:.1f}MB), status=206")
 
-                            # 流式读取也纳入重试
                             file_mode = 'ab' if chunk_downloaded > 0 else 'wb'
                             with open(chunk_path, file_mode) as f:
                                 for chunk_data in resp.iter_content(chunk_size=1048576):
@@ -8095,7 +8028,6 @@ class BilibiliParser:
                                 except Exception:
                                     pass
                                 resp = None
-                            # 取消时直接抛出，不重试
                             if str(e) == "下载已取消":
                                 ch_session.close()
                                 raise
@@ -8142,7 +8074,7 @@ class BilibiliParser:
                                 raise
 
                     logger.info(f"合并{CHUNK_COUNT}个分片...")
-                    _MERGE_BUF = 4 * 1024 * 1024  # 4MB缓冲减系统调用
+                    _MERGE_BUF = 4 * 1024 * 1024
                     with open(temp_path, 'wb') as outfile:
                         for chunk_path, _ in chunk_results:
                             with open(chunk_path, 'rb') as infile:
@@ -8160,7 +8092,6 @@ class BilibiliParser:
                     if progress_callback:
                         progress_callback(100, downloaded_size)
                 except Exception as e:
-                    # 取消时不回退普通下载
                     if str(e) == "下载已取消" or (is_running is not None and not is_running()):
                         for cp in chunk_paths:
                             try:
@@ -8169,7 +8100,6 @@ class BilibiliParser:
                             except Exception:
                                 pass
                         raise
-                    # 分片失败清理后回退
                     logger.warning(f"分片下载失败: {e}，回退到普通下载")
                     chunked_failed = True
                     for cp in chunk_paths:
@@ -8178,13 +8108,11 @@ class BilibiliParser:
                                 os.remove(cp)
                         except Exception:
                             pass
-                    # 等3秒防限流
                     time.sleep(3)
 
                 if not chunked_failed:
                     return temp_path
                 else:
-                    # 分片失败重置标记回退
                     use_chunked = False
 
             if isinstance(url, list):
@@ -8239,7 +8167,7 @@ class BilibiliParser:
                 cumulative_size = progress_state['cumulative_size']
                 
                 logger.info(f"开始合并{total_segments}个分段")
-                _MERGE_BUF = 4 * 1024 * 1024  # 4MB缓冲减系统调用
+                _MERGE_BUF = 4 * 1024 * 1024
                 with open(temp_path, 'wb') as outfile:
                     for seg_path, _ in segment_results:
                         with open(seg_path, 'rb') as infile:
@@ -8257,7 +8185,6 @@ class BilibiliParser:
                 downloaded_size = cumulative_size
                 logger.info(f"分段合并完成，总大小：{downloaded_size/1024/1024:.2f}MB")
             elif not use_chunked:
-                # 失败回退单URL
                 if os.path.exists(temp_path):
                     downloaded_size = os.path.getsize(temp_path)
                     logger.info(f"续传：已下载{downloaded_size}字节")
@@ -8331,19 +8258,19 @@ class BilibiliParser:
                 try:
                     with open(temp_path, mode) as f:
                         logger.debug("开始读取数据...")
-                        if total_size > 100 * 1024 * 1024:  # 大于100MB
-                            chunk_size = 262144  # 256KB
-                        elif total_size > 10 * 1024 * 1024:  # 大于10MB
-                            chunk_size = 131072  # 128KB
+                        if total_size > 100 * 1024 * 1024:
+                            chunk_size = 262144
+                        elif total_size > 10 * 1024 * 1024:
+                            chunk_size = 131072
                         else:
-                            chunk_size = 65536  # 64KB
+                            chunk_size = 65536
                         
                         chunk_count = 0
                         start_time = time.time()
                         last_progress_update = time.time()
                         last_progress_value = -1
                         bytes_processed = 0
-                        speed_check_interval = 50  #每50chunk查速
+                        speed_check_interval = 50
                         
                         for chunk in response.iter_content(chunk_size=chunk_size):
                             if is_running is not None and not is_running():
@@ -8373,7 +8300,7 @@ class BilibiliParser:
                                 if chunk_count % speed_check_interval == 0:
                                     elapsed_time = current_time - start_time
                                     if elapsed_time > 0:
-                                        speed = bytes_processed / elapsed_time / 1024  # KB/s
+                                        speed = bytes_processed / elapsed_time / 1024
                                         logger.debug(f"下载速度：{speed:.2f} KB/s，进度：{progress}%")
                                         bytes_processed = 0
                     
@@ -8386,7 +8313,7 @@ class BilibiliParser:
                     download_success = True
                     total_time = time.time() - start_time
                     if total_time > 0:
-                        average_speed = downloaded_size / total_time / 1024 / 1024  # MB/s
+                        average_speed = downloaded_size / total_time / 1024 / 1024
                         logger.info(f"下载完成，总大小：{downloaded_size/1024/1024:.2f}MB，耗时：{total_time:.2f}秒，平均速度：{average_speed:.2f}MB/s")
                     else:
                         logger.info(f"下载完成，总大小：{downloaded_size/1024/1024:.2f}MB")
@@ -8406,7 +8333,6 @@ class BilibiliParser:
                             pass
                         response = None
 
-                    # 退避2,4秒防再次限流
                     wait = 2 ** download_retry_count
                     logger.warning(f"下载中断，{wait}秒后重试：{str(e)}")
                     slept = 0
@@ -8503,7 +8429,6 @@ class BilibiliParser:
                         time.sleep(1)
                         if not os.path.exists(decrypted_path):
                             raise Exception("解密后文件不存在")
-                        # 再查文件存在性防竞态
                         if not os.path.exists(decrypted_path):
                             raise Exception("解密后文件不存在（竞态条件）")
                         decrypted_size = os.path.getsize(decrypted_path)
@@ -8761,7 +8686,7 @@ class BilibiliParser:
                     _unique_name = f"m4s_extract_{os.getpid()}_{int(time.time() * 1000) % 1000000}_{os.path.basename(m4s_path)}"
                     _tmp_path = os.path.join(_tmp_dir, _unique_name)
                     
-                    _HEAD_BYTES = 1024 * 1024  # 1MB
+                    _HEAD_BYTES = 1024 * 1024
                     with open(m4s_path, 'rb') as src_f:
                         head_data = src_f.read(_HEAD_BYTES)
                     with open(_tmp_path, 'wb') as dst_f:
@@ -8918,7 +8843,6 @@ class BilibiliParser:
                     pass
 
     async def _decrypt_with_bento4(self, input_file, output_file, kid=None):
-        # 提前初始化防未定义
         need_temp_copy = False
         temp_input = None
         temp_output = None
@@ -8989,11 +8913,11 @@ class BilibiliParser:
                     else:
                         temp_input = os.path.join(temp_dir, f"decrypt_input_{os.getpid()}_{int(time.time() * 1000) % 100000000}_{os.path.basename(input_file)}")
                         link_or_copy(input_file, temp_input, logger=logger)
-                        temp_input_is_copy = True  # 标记为副本，异常时清理
+                        temp_input_is_copy = True
                         logger.info(f"输入文件短路径转换失败，已准备同盘副本：{temp_input}")
                 
                 temp_output = os.path.join(temp_dir, f"decrypt_output_{os.getpid()}_{int(time.time() * 1000) % 100000000}.mp4")
-                need_temp_copy = True  # 标记需复制回原位
+                need_temp_copy = True
                 logger.info(f"输出文件使用ASCII临时路径：{temp_output}")
             
             try:
@@ -9033,7 +8957,6 @@ class BilibiliParser:
                             pass
                     raise Exception(f"ffmpeg解密失败：{error_msg}")
 
-                # 返回0也须验证输出
                 actual_output = temp_output if need_temp_copy else output_file
                 
                 await asyncio.sleep(0.5)
@@ -9102,7 +9025,7 @@ class BilibiliParser:
                             logger.warning(f"清理临时输出文件失败：{e}")
                     raise Exception(f"Bento4解密失败：{error_msg}")
                 
-                await asyncio.sleep(1.0)  # 增加等待时间
+                await asyncio.sleep(1.0)
 
                 if os.path.exists(simple_output) and os.path.getsize(simple_output) > 1024:
                     move_file_no_copy(simple_output, output_file, logger=logger)
@@ -9305,7 +9228,6 @@ class BilibiliParser:
                         'Accept-Encoding': 'gzip, deflate'
                     }
                     
-                    # 首选API超时则回退
                     xml_timeout = 3 if idx == 0 else 8
                     response = self.session.get(xml_url, headers=headers, timeout=xml_timeout, proxies={})
                     logger.info(f"XML API响应状态码：{response.status_code}")
@@ -9536,7 +9458,6 @@ class BilibiliParser:
             
     @staticmethod
     def _read_varint(data, pos):
-        """读取 protobuf varint，返回 (值, 新位置)；数据不足时返回 (None, pos)"""
         result = 0
         shift = 0
         n = len(data)
@@ -9585,7 +9506,6 @@ class BilibiliParser:
         return danmaku_list
 
     def _parse_danmaku_elem(self, payload):
-        """解析单条 DanmakuElem"""
         danmaku = {
             "id": 0, "progress": 0, "mode": 1, "fontsize": 25,
             "color": 16777215, "midHash": "unknown", "content": "",
@@ -9766,7 +9686,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 text = (danmaku.get('content') or '').replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
                 if not text.strip():
                     continue
-                # ASS 颜色按 BGR 排列，B 站接口给的是 RGB 十进制
                 color_tag = '{\\c&H%02X%02X%02X&}' % (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
 
                 if mode in (1, 2, 3):
@@ -9878,7 +9797,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return 'unknown'
 
     def _get_video_bitrate(self, video_path, ffmpeg_exec):
-        """使用ffprobe检测视频码率，返回码率(bps)，失败返回0"""
         try:
             import subprocess
             if has_non_ascii(video_path):
@@ -9918,7 +9836,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     if bitrate and int(bitrate) > 0:
                         logger.info(f"检测到视频码率: {int(bitrate)} bps ({int(bitrate)//1000} kbps)")
                         return int(bitrate)
-            # 回退到格式级别码率
             format_bitrate = data.get('format', {}).get('bit_rate')
             if format_bitrate and int(format_bitrate) > 0:
                 logger.info(f"从format检测到码率: {int(format_bitrate)} bps ({int(format_bitrate)//1000} kbps)")
@@ -10010,22 +9927,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             logger.debug(f"开始合并音视频：视频={video_path}, 音频={audio_path}, 输出={output_path}, 音频质量设置={_aq_label}")
 
             AUDIO_QUALITY_BITRATE = {
-                30251: None,                  # Hi-Res只copy
-                30250: None,                  # 杜比只copy
-                100010: None,                 # 320K高码copy
-                30280: None,                  # 192K默认copy
-                100009: None,                 # 同30280copy
-                30232: ('132k', '132K'),     # 132K转132k
-                100008: ('128k', '128K'),     # 128K转128k
-                30216: ('64k', '64K'),        # 64K转64kbps
+                30251: None,
+                30250: None,
+                100010: None,
+                30280: None,
+                100009: None,
+                30232: ('132k', '132K'),
+                100008: ('128k', '128K'),
+                30216: ('64k', '64K'),
             }
 
             def _get_audio_encode_args():
                 if audio_quality is None or audio_quality == 0:
-                    return None  # 自动则copy原质
+                    return None
                 bitrate_info = AUDIO_QUALITY_BITRATE.get(audio_quality)
                 if bitrate_info is None:
-                    return None  # 高质无损自动copy
+                    return None
                 bitrate_k, label = bitrate_info
                 logger.info(f"音频转码：用户设置了{label}音频质量，目标码率={bitrate_k}")
                 return ['-c:a', 'aac', '-b:a', bitrate_k, '-ar', '44100', '-ac', '2']
@@ -10053,7 +9970,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             decrypted_audio_path = audio_path
 
             def _cleanup_decrypted_files():
-                """统一清理解密产生的临时文件，避免early return路径资源泄漏"""
                 if decrypted_video_path != video_path and os.path.exists(decrypted_video_path):
                     try:
                         os.remove(decrypted_video_path)
@@ -10182,7 +10098,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             output_ext = os.path.splitext(output_path)[1].lower()
             is_amv = output_ext == '.amv'
 
-            need_drm_repack = encryption_type is not None  # 经过了DRM解密
+            need_drm_repack = encryption_type is not None
             need_format_convert = is_amv
             if output_ext == '.avi' and video_codec in ('hevc', 'av1', 'h265', 'vp9'):
                 need_format_convert = True
@@ -10288,7 +10204,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             _audio_args = _get_audio_encode_args() if decrypted_audio_path else None
             if _audio_args is None:
-                _audio_args = ['-c:a', 'copy']  # 默认copy
+                _audio_args = ['-c:a', 'copy']
 
             _CODEC_ENCODER_MAP = {
                 7: ['-c:v', 'libx264', '-preset', 'fast', '-crf', '20'],
@@ -10422,7 +10338,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             merge_temp_output
                         ]
                 elif need_conversion or need_video_transcode:
-                    # 不兼容则CPU转
                     if need_video_transcode:
                         logger.info(f"用户指定编码转换(目标={_CODEC_NAME_MAP.get(target_codecid,str(target_codecid))})，使用CPU转码")
                     else:
@@ -10504,7 +10419,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             merge_temp_output
                         ]
                 elif need_conversion or need_video_transcode:
-                    # 不兼容则CPU转
                     if need_video_transcode:
                         logger.info(f"用户指定编码转换(无音频轨, 目标={_CODEC_NAME_MAP.get(target_codecid,str(target_codecid))})")
                     else:
@@ -10518,7 +10432,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         merge_temp_output
                     ]
                 else:
-                    # 最终回退：copy模式
                     cmd = [
                         ffmpeg_exec,
                         '-i', decrypted_video_path,
@@ -10606,7 +10519,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             return True, ""
         except subprocess.CalledProcessError as e:
-            # GPU失败回退CPU
             if gpu_mode != "off":
                 try:
                     _gpu_err = (e.stderr or b'').decode('utf-8', errors='ignore')
@@ -10617,7 +10529,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"  ffmpeg stderr（前1000字符）: {_gpu_err[:1000]}"
                 )
                 try:
-                    # 回退用指定编码器
                     if decrypted_audio_path:
                         fallback_cmd = [
                             ffmpeg_exec,
@@ -10651,7 +10562,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     logger.info("CPU编码回退成功")
                     if merge_temp_output and merge_temp_output != output_path and os.path.exists(merge_temp_output):
                         try:
-                            # 同盘原子移动免双写
                             move_file_no_copy(merge_temp_output, output_path, logger=logger)
                         except Exception:
                             if os.path.exists(merge_temp_output):
@@ -10681,15 +10591,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return False, f"音视频合并失败：{str(e)}"
 
 
-    # ============ 单流产物封装（仅音频 / 仅视频 / 无声视频） ============
-    # B站 DASH 下载得到的是 .m4s（fMP4 分片），HLS 场景是 .ts。历史上仅音频/仅视频
-    # 成品直接用 move_file_no_copy 改扩展名，容器与后缀不一致，导致：
-    #   1. 资源管理器「属性 → 详细信息」中时长、比特率、音频格式等全部为空
-    #      （Windows 按扩展名挑解析器，MP4 内容套 .mp3 后缀直接解析失败）；
-    #   2. 部分播放器与手机按后缀判断格式后无法播放。
-    # 所以产出成品前必须过一遍 ffmpeg：能 copy 就 copy，必须换编码才转码。
 
-    # 音质设置 → MP3/转码目标码率
     _AUDIO_TARGET_BITRATE = {
         100010: '320k',
         30280: '192k',
@@ -10700,7 +10602,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     }
 
     def _resolve_ffmpeg_exec(self):
-        """返回可用的 ffmpeg 路径（绝对路径），找不到时返回空串。"""
         ffmpeg_exec = getattr(self, 'ffmpeg_local', None)
         if not ffmpeg_exec or not os.path.exists(ffmpeg_exec):
             ffmpeg_exec = shutil.which('ffmpeg')
@@ -10709,7 +10610,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return os.path.normpath(ffmpeg_exec)
 
     def _probe_streams(self, media_path, show_format=False):
-        """调用 ffprobe 读取流信息，返回 (streams, format)；失败返回 ([], {})。"""
         try:
             ffmpeg_exec = self._resolve_ffmpeg_exec()
             ffprobe_exec = ''
@@ -10739,14 +10639,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return [], {}
 
     def _probe_stream_codec(self, media_path, want='audio'):
-        """读取首个音频/视频流的编码名（小写），失败返回空串。"""
         for stream in self._probe_streams(media_path)[0]:
             if stream.get('codec_type') == want:
                 return (stream.get('codec_name') or '').lower()
         return ''
 
     def _probe_duration(self, media_path):
-        """读取容器时长（秒），取不到返回 0。"""
         try:
             fmt = self._probe_streams(media_path, show_format=True)[1]
             value = fmt.get('duration')
@@ -10760,14 +10658,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return 0.0
 
     def _pack_stream(self, src_path, dst_path, args, desc='媒体', require_duration=False):
-        """用 ffmpeg 把 src_path 按 args 封装/转码到 dst_path。
-
-        输出路径含非 ASCII 字符时先写安全临时文件，成功后再零拷贝移动
-        （与 merge_media 的处理方式一致，避免 ffmpeg 在中文路径上失败）。
-        require_duration=True 时，输出缺少总时长信息也算失败——FLAC 之类的
-        容器若拿不到总时长，资源管理器属性里的时长/码率依旧是空。
-        返回 (成功?, 错误信息)；失败时由调用方回退为「直接改扩展名」。
-        """
         temp_out = None
 
         def _cleanup_temp():
@@ -10841,10 +10731,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return False, str(e)
 
     def finalize_audio_output(self, src_path, dst_path, audio_format='m4a', audio_quality=None):
-        """把仅音频下载得到的原始流（.m4s/.ts）封装成真正的音频文件。
-
-        返回 (成功?, 错误信息)。失败时调用方应回退为直接改扩展名，保证下载不中断。
-        """
         try:
             fmt = (audio_format or 'm4a').strip().lower().lstrip('.')
             if fmt in ('mp4', 'm4b', 'm4r'):
@@ -10863,8 +10749,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 src_bits = int(audio_stream.get('bits_per_raw_sample') or 0)
             except Exception:
                 src_bits = 0
-            # 只有「无损源且位深高于 16bit」才需要保位深；有损源按 16bit 处理即可，
-            # 否则 AAC/杜比转出来的 WAV、FLAC 会白白翻倍体积
             _hires = (src_codec in ('flac', 'alac')
                       and (src_bits > 16 or src_sample_fmt in ('s32', 's32p', 's64', 's64p')))
             _s32_args = ['-sample_fmt', 's32'] if _hires else []
@@ -10873,19 +10757,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         f"音质设置={audio_quality}（目标码率={bitrate}）")
 
             if fmt == 'm4a':
-                # 无损转封装：AAC/FLAC/EC-3 原样搬进 MP4
                 args = ['-vn', '-c:a', 'copy', '-movflags', '+faststart', '-f', 'mp4']
             elif fmt == 'mp3':
                 if src_codec == 'mp3':
                     args = ['-vn', '-c:a', 'copy', '-f', 'mp3']
                 else:
-                    # 必须是 MP3 编码，否则 Windows 属性与播放器都不认这个 .mp3
                     args = ['-vn', '-c:a', 'libmp3lame', '-b:a', bitrate, '-ac', '2',
                             '-id3v2_version', '3', '-write_xing', '1', '-f', 'mp3']
             elif fmt == 'flac':
                 if src_codec == 'flac':
-                    # 先尝试无损 copy；碎片化 MP4 源 copy 出来的 FLAC 会丢总时长，
-                    # 那样资源管理器属性里时长/码率还是空，所以校验后再决定是否转码
                     ok, err = self._pack_stream(
                         src_path, dst_path, ['-vn', '-c:a', 'copy', '-f', 'flac'],
                         desc='音频', require_duration=True)
@@ -10899,7 +10779,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             pass
                     args = ['-vn', '-c:a', 'flac', '-compression_level', '8'] + _s32_args
                 else:
-                    # Hi-Res 以外的杜比/普通音轨要真转码才能进 FLAC 容器
                     args = ['-vn', '-c:a', 'flac', '-compression_level', '8'] + _s32_args
             elif fmt == 'aac':
                 if src_codec == 'aac':
@@ -10914,8 +10793,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 args = ['-vn', '-c:a', 'libopus', '-b:a', bitrate]
             else:
                 return False, f"不支持的目标音频格式：{fmt}"
-            # mp3/m4a/flac/wav 的时长与码率是资源管理器属性的关键字段，必须校验；
-            # aac/ogg 这类裸流格式本身就不保证带总时长，不用它当失败判据
             require_duration = fmt in ('mp3', 'm4a', 'flac', 'wav')
             return self._pack_stream(src_path, dst_path, args, desc='音频',
                                      require_duration=require_duration)
@@ -10924,10 +10801,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return False, str(e)
 
     def finalize_video_output(self, src_path, dst_path, video_format='mp4'):
-        """把仅视频/无声下载得到的原始流封装成真正的视频文件（默认只 copy）。
-
-        返回 (成功?, 错误信息)。失败时调用方应回退为直接改扩展名。
-        """
         try:
             fmt = (video_format or 'mp4').strip().lower().lstrip('.')
             if fmt in ('mp4', 'm4v'):
@@ -10937,7 +10810,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             elif fmt == 'ts':
                 args = ['-c', 'copy', '-f', 'mpegts']
             else:
-                # 其余容器交给 ffmpeg 按扩展名推断，失败则由调用方回退改名
                 args = ['-c', 'copy']
             return self._pack_stream(src_path, dst_path, args, desc='视频')
         except Exception as e:
@@ -10964,13 +10836,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return True
         if re.fullmatch(r'\d+', s):
             return True
-        # 形如 xxx.mp4 / aaa.flv 的文件名
         if cls._MEDIA_EXT_RE.search(s):
             return True
         return False
 
     def _resolve_page_title(self, part, page_no, video_title='', multi=False):
-        """把分P标题规整为可用标题：垃圾名回落视频标题/第N集。"""
         cleaned = self._sanitize_filename(str(part)) if part else ''
         if self._is_junk_part_title(cleaned):
             base = self._sanitize_filename(str(video_title)) if video_title else ''
@@ -10993,7 +10863,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     @staticmethod
     def _format_duration(duration):
-        """将秒数转换为 MM:SS 或 HH:MM:SS"""
         try:
             seconds = int(duration)
             if seconds < 0:
@@ -11008,7 +10877,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return "00:00"
 
     def _transcode_to_codec(self, inp, outp, tc, ffmpeg_exec=None):
-        """将视频转码到目标编码格式"""
         import subprocess
         if not ffmpeg_exec:
             ffmpeg_exec = self._get_ffmpeg_executable()

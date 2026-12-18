@@ -50,8 +50,6 @@ VIP_TYPE_MAP = {
 
 
 class AudioParser:
-    """B站音频API封装"""
-
     def __init__(self, config=None, cookies=None, csrf_token=""):
         self.config = config
         self.cookies = cookies or {}
@@ -73,7 +71,6 @@ class AudioParser:
                 self.session.cookies.set(k, v, domain=".bilibili.com")
 
     def update_cookies(self, cookies, csrf_token=""):
-        """更新Cookie和CSRF Token"""
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session.cookies.clear()
@@ -83,7 +80,6 @@ class AudioParser:
         logger.info(f"音频API Cookie已更新，共{len(self.cookies)}个字段")
 
     def _get(self, url, params=None, timeout=15):
-        """GET请求"""
         try:
             resp = self.session.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
@@ -101,7 +97,6 @@ class AudioParser:
             return {"success": False, "error": f"解析错误: {str(e)}"}
 
     def _post(self, url, data=None, timeout=15):
-        """POST请求"""
         try:
             post_data = data or {}
             if self.csrf_token:
@@ -124,7 +119,6 @@ class AudioParser:
 
     @staticmethod
     def parse_auid(raw):
-        """从输入中提取音频auid"""
         if not raw:
             return ""
         raw = str(raw).strip()

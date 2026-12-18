@@ -37,7 +37,6 @@ except ImportError:
 
 
 class AudioInfoThread(QThread):
-    """查询歌曲信息线程"""
     info_ready = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
 
@@ -67,7 +66,6 @@ class AudioInfoThread(QThread):
 
 
 class AudioStreamThread(QThread):
-    """获取音频流URL线程"""
     stream_ready = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
 
@@ -97,7 +95,6 @@ class AudioStreamThread(QThread):
 
 
 class AudioDownloadThread(QThread):
-    """音频流下载线程"""
     progress_updated = pyqtSignal(int, str)
     download_finished = pyqtSignal(bool, str)
     error_occurred = pyqtSignal(str)
@@ -151,7 +148,6 @@ class AudioDownloadThread(QThread):
 
 
 class LyricThread(QThread):
-    """歌词获取线程"""
     lyric_ready = pyqtSignal(str)
     error_occurred = pyqtSignal(str)
 
@@ -172,7 +168,6 @@ class LyricThread(QThread):
 
 
 class RankPeriodsThread(QThread):
-    """获取榜单每期列表线程"""
     periods_ready = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
 
@@ -193,7 +188,6 @@ class RankPeriodsThread(QThread):
 
 
 class RankMusicListThread(QThread):
-    """获取榜单单期内容线程"""
     music_list_ready = pyqtSignal(list)
     error_occurred = pyqtSignal(str)
 
@@ -214,8 +208,6 @@ class RankMusicListThread(QThread):
 
 
 class AudioTab(QWidget):
-    """音频功能 Tab 页"""
-
     _info_ready_signal = pyqtSignal(dict)
     _info_error_signal = pyqtSignal(str)
     _stream_ready_signal = pyqtSignal(dict)
@@ -267,7 +259,6 @@ class AudioTab(QWidget):
         self._music_list_error_signal.connect(self._on_music_list_error)
 
     def _load_cookie_txt(self):
-        """从 cookie.txt 读取完整登录 cookie"""
         cookies = {}
         csrf_token = ""
         cookie_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookie.txt")
@@ -291,7 +282,6 @@ class AudioTab(QWidget):
         return cookies, csrf_token
 
     def _get_cookies_from_parent(self):
-        """合并主窗口 parser 与 cookie.txt 的 cookie，确保登录态完整"""
         cookies = {}
         csrf_token = ""
         sources = []
@@ -334,7 +324,6 @@ class AudioTab(QWidget):
         return cookies, csrf_token, "+".join(sources) if sources else "none"
 
     def _get_user_mid(self):
-        """获取当前登录用户mid"""
         parent = getattr(self, 'parent_window', None)
         parent_parser = getattr(parent, 'parser', None) if parent else None
         if parent_parser:
@@ -369,12 +358,10 @@ class AudioTab(QWidget):
             logger.info(f"音频Tab Cookie已刷新，来源={source}, 字段数: {len(cookies)}")
 
     def _init_network(self):
-        """初始化网络管理器"""
         self.network_manager = QNetworkAccessManager()
         self._pending_covers = {}
 
     def _init_ui(self):
-        """初始化UI"""
         main_layout = QVBoxLayout(self)
         main_layout.setSpacing(scale(2))
         main_layout.setContentsMargins(scale(0), scale(0), scale(0), scale(0))
@@ -594,7 +581,6 @@ class AudioTab(QWidget):
         return scroll
 
     def _fill_quality_combo(self, full=False):
-        """填充音质下拉框"""
         self.quality_combo.clear()
         if full:
             for qn, name in QUALITY_MAP.items():
@@ -749,7 +735,6 @@ class AudioTab(QWidget):
         self.status_label.setText(text)
 
     def _query_song_info(self):
-        """查询歌曲信息"""
         if not self.audio_parser:
             QMessageBox.warning(self, "提示", "音频解析器未初始化")
             return
@@ -795,7 +780,6 @@ class AudioTab(QWidget):
         QMessageBox.warning(self, "查询失败", msg)
 
     def _display_song_info(self, d):
-        """显示歌曲信息"""
         def fmt_time(ts):
             if not ts:
                 return "-"
@@ -842,7 +826,6 @@ class AudioTab(QWidget):
             self.cover_label.setText("无封面")
 
     def _load_cover(self, url, label):
-        """异步加载封面图"""
         if not url:
             label.clear()
             label.setText("无封面")
@@ -954,7 +937,6 @@ class AudioTab(QWidget):
                 self.config.set_app_setting("audio_last_save_path", path)
 
     def _build_audio_filename(self, song, stream_data):
-        """构造音频文件名"""
         title = ""
         if song:
             title = song.get("title", "")
@@ -1138,7 +1120,6 @@ class AudioTab(QWidget):
             QMessageBox.warning(self, "保存失败", str(e))
 
     def _on_subtab_changed(self, idx):
-        """子页切换时触发自动加载"""
         if idx < 0 or idx >= self.sub_tabs.count():
             return
         name = self.sub_tabs.tabText(idx)
@@ -1147,7 +1128,6 @@ class AudioTab(QWidget):
             QTimer.singleShot(100, self._auto_load_latest_rank)
 
     def _auto_load_latest_rank(self):
-        """自动加载最新一期榜单内容"""
         if not self.audio_parser:
             return
         if self.rank_period_combo.count() > 0:
@@ -1237,7 +1217,6 @@ class AudioTab(QWidget):
             self.rank_status.setText(f"已加载 {len(items)} 首歌曲")
 
     def _populate_rank_table(self, items):
-        """填充榜单表格"""
         self.rank_table.setRowCount(0)
         if not items:
             return
@@ -1262,7 +1241,6 @@ class AudioTab(QWidget):
             self.rank_table.item(row, 0).setData(Qt.UserRole, item)
 
     def _filter_rank_table(self):
-        """按搜索关键词过滤榜单表格"""
         keyword = self.rank_search_input.text().strip().lower()
         all_items = getattr(self, '_rank_all_items', []) or []
         if not keyword:
@@ -1280,7 +1258,6 @@ class AudioTab(QWidget):
         self.rank_status.setText(f"过滤结果：{len(filtered)} / {len(all_items)} 首歌曲")
 
     def _show_rank_context_menu(self, pos):
-        """榜单表格右键菜单"""
         from PyQt5.QtWidgets import QApplication
         item = self.rank_table.itemAt(pos)
         if not item:
@@ -1331,7 +1308,6 @@ class AudioTab(QWidget):
         QMessageBox.warning(self, "加载失败", msg)
 
     def cleanup(self):
-        """清理资源"""
         for t in [self.info_thread, self.stream_thread, self.lyric_thread,
                   self.rank_periods_thread, self.rank_music_thread]:
             if t and t.isRunning():

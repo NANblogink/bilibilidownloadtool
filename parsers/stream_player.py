@@ -79,7 +79,6 @@ _JS_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cache
 
 
 def _get_js_content(name, cdn_url):
-    """下载/读取缓存JS库"""
     cache_path = os.path.join(_JS_CACHE_DIR, name)
     if os.path.exists(cache_path) and os.path.getsize(cache_path) > 1000:
         try:
@@ -105,7 +104,6 @@ def _get_js_content(name, cdn_url):
 _codec_probe_done = False
 
 def _probe_stream_codec(url):
-    """用 ffprobe 探测首个 ts 片段的编码格式"""
     global _codec_probe_done
     if _codec_probe_done:
         return
@@ -654,8 +652,6 @@ class StreamDownloadThread(QThread):
 
 
 class StreamPlayerDialog(QDialog):
-    """ffplay 嵌入式流媒体播放器"""
-
     _dl_progress_sig = pyqtSignal(int, str)
     _dl_done_sig = pyqtSignal(bool, str)
     _dl_err_sig = pyqtSignal(str)
@@ -685,8 +681,6 @@ class StreamPlayerDialog(QDialog):
 
         if initial_url:
             self.url_input.setText(initial_url)
-            # 播放统一由 ui.open_stream_player 调 play_url() 触发，这里不再排定时器，
-            # 否则会和外部调用各启一次，出现“启动(重试0)”连续两条日志与双份拉流
 
     def _setup_win(self):
         self.setWindowTitle("流媒体播放器")
@@ -776,7 +770,6 @@ class StreamPlayerDialog(QDialog):
         QTimer.singleShot(600, lambda: self._start_player(url))
 
     def _start_player(self, url):
-        """优先 mpv，回退 ffplay"""
         self._stop_play()
         self._stream_info = {}
 
@@ -804,11 +797,9 @@ class StreamPlayerDialog(QDialog):
     _url_refresher = None
 
     def set_url_refresher(self, callback):
-        """设置刷新直播流URL的回调函数。callback() 返回最新URL或None"""
         self._url_refresher = callback
 
     def _get_fresh_url(self):
-        """获取最新的直播流URL"""
         if self._url_refresher:
             try:
                 fresh = self._url_refresher()
@@ -820,7 +811,6 @@ class StreamPlayerDialog(QDialog):
         return self._current_url
 
     def _find_mpv(self):
-        """查找 mpv 可执行文件"""
         root_dir = _pathsetup.project_root()
         for d in [os.path.join(root_dir, 'mpv'),
                   os.path.join(root_dir, 'ffmpeg')]:
@@ -838,7 +828,6 @@ class StreamPlayerDialog(QDialog):
         return shutil.which('mpv') or shutil.which(exe('mpv'))
 
     def _play_mpv(self, url, mpv_exe, retry_count=0):
-        """mpv --wid 嵌入播放"""
         play_url = self._get_fresh_url() if retry_count > 0 else url
 
         if not self._container or not self._container.isVisible():
@@ -934,7 +923,6 @@ class StreamPlayerDialog(QDialog):
             QTimer.singleShot(500, lambda: self._play_ffplay_fallback(self._get_fresh_url()))
 
     def _play_ffplay_fallback(self, url):
-        """ffplay 外部窗口回退"""
         ffmpeg_dir = os.path.dirname(_find_ffmpeg()) if _find_ffmpeg() else ''
         ffplay_exe = os.path.join(ffmpeg_dir, exe('ffplay')) if ffmpeg_dir else exe('ffplay')
         if not os.path.exists(ffplay_exe):
@@ -970,7 +958,6 @@ class StreamPlayerDialog(QDialog):
             QTimer.singleShot(1000, self._monitor_player)
 
     def _stop_play(self):
-        """停止播放：先温和终止，避免强制 kill 破坏窗口状态"""
         if getattr(self, '_resize_timer', None):
             self._resize_timer.stop()
         self._ffplay_hwnd = None
@@ -1003,7 +990,6 @@ class StreamPlayerDialog(QDialog):
         self.status_label.setText("已停止")
 
     def _create_stream_info_script(self):
-        """创建 mpv Lua 脚本，用于输出详细的 track 数据和实时码率"""
         script = r"""
 local utils = require 'mp.utils'
 
@@ -1058,8 +1044,6 @@ end)
         return path
 
     def _parse_mpv_line(self, line):
-        """从 mpv 日志行中解析流数据"""
-
         if 'STREAM_TRACK:' in line:
             try:
                 json_str = line.split('STREAM_TRACK:', 1)[1].strip()
@@ -1158,7 +1142,6 @@ end)
             self._stream_info['cache'] = m.group(1).strip()
 
     def _show_stream_info_menu(self, pos):
-        """右键菜单：显示视频流数据"""
         menu = QMenu(self)
         menu.setStyleSheet("""
             QMenu { background-color: #2b2b2b; color: #e0e0e0; border: 1px solid #555; padding: 4px; }
@@ -1179,12 +1162,10 @@ end)
             self._copy_stream_info()
 
     def _build_stream_info_text(self):
-        """构建流数据信息文本"""
         info = self._stream_info
         lines = []
 
         def _fmt_bitrate(bps):
-            """格式化码率"""
             if not bps:
                 return ''
             try:
@@ -1199,7 +1180,6 @@ end)
                 return str(bps)
 
         def _fmt_bytes(b):
-            """格式化字节数"""
             if not b:
                 return ''
             try:
@@ -1214,7 +1194,6 @@ end)
                 return str(b)
 
         def _extract_url_param(url, param):
-            """从URL中提取指定参数值"""
             try:
                 from urllib.parse import urlparse, parse_qs
                 parsed = urlparse(url)
@@ -1225,7 +1204,6 @@ end)
                 return None
 
         def _short_title(title):
-            """截断媒体标题，只保留文件名部分"""
             if not title:
                 return ''
             if '?' in title:
@@ -1513,7 +1491,6 @@ end)
         return '\n'.join(lines)
 
     def _show_stream_info_dialog(self):
-        """弹窗显示流数据"""
         text = self._build_stream_info_text()
         dlg = QDialog(self)
         dlg.setWindowTitle("视频流数据")
@@ -1557,7 +1534,6 @@ end)
         dlg.exec_()
 
     def _copy_stream_info(self):
-        """复制流数据到剪贴板"""
         text = self._build_stream_info_text()
         self._copy_to_clipboard(text)
 
@@ -1593,7 +1569,6 @@ end)
                 btn.setEnabled(enabled)
 
     def _do_download(self, content_type=0):
-        """开始后台持续录制/下载"""
         url = self.url_input.text().strip()
         if not url: QMessageBox.warning(self, "提示", "请输入URL"); return
         if not LiveRecordThread:
@@ -1637,7 +1612,6 @@ end)
         self._register_to_recording_tray(save_path)
 
     def _register_to_recording_tray(self, save_path):
-        """将播放器中的下载/录制注册到主窗口的录播工具托盘"""
         parent = self.parent_window
         tray = getattr(parent, 'recording_tray', None) if parent else None
         url = self.url_input.text().strip()
@@ -1697,19 +1671,14 @@ end)
         self._recording_session_id = None
 
     def handle_tray_stop(self, session_id):
-        """托盘请求停止录制"""
         if getattr(self, '_recording_session_id', None) == session_id:
             if self.download_thread and self.download_thread.isRunning():
                 self.download_thread.stop()
             else:
                 self._cleanup_tray_session()
-            # 会话等 record_finished 回调里再移除：这里正处在托盘菜单的
-            # 点击动作中，立刻清空菜单会让原生菜单卡住、窗口点不动；
-            # 按钮也等收尾完成后再恢复，避免旧线程收尾时误删新会话
             self.status_label.setText("正在停止录制，等待文件收尾...")
 
     def handle_tray_pause(self, session_id):
-        """托盘请求暂停录制"""
         if getattr(self, '_recording_session_id', None) == session_id:
             if self.download_thread and self.download_thread.isRunning():
                 self.download_thread.pause()
@@ -1719,7 +1688,6 @@ end)
                 tray.pause_session(session_id)
 
     def handle_tray_resume(self, session_id):
-        """托盘请求继续录制"""
         if getattr(self, '_recording_session_id', None) == session_id:
             if self.download_thread and self.download_thread.isRunning():
                 self.download_thread.resume()
@@ -1730,8 +1698,6 @@ end)
 
     def closeEvent(self, event):
         self._stop_play()
-        # 录制/下载在独立线程里跑，关闭播放器窗口不打断；
-        # 要停止请用托盘「录播工具」或等录制结束后再关闭。
         if self.download_thread and self.download_thread.isRunning():
             logger.info("[播放器] 窗口关闭，后台录制继续")
         event.accept()

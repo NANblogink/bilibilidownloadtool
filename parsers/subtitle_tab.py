@@ -73,8 +73,6 @@ def _new_session(cookies=None):
 
 
 class SubtitleTimeline(QWidget):
-    """字幕时间分布时间轴"""
-
     seek_requested = pyqtSignal(float)
 
     def __init__(self, parent=None):
@@ -199,7 +197,6 @@ class SubtitleTimeline(QWidget):
 
 
 class SubtitleListThread(QThread):
-    """解析视频信息及各分P字幕列表线程"""
     list_ready = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
     progress_updated = pyqtSignal(int, str)
@@ -283,7 +280,6 @@ class SubtitleListThread(QThread):
 
 
 class SubtitleContentThread(QThread):
-    """获取单条字幕内容线程"""
     content_ready = pyqtSignal(list, dict)
     error_occurred = pyqtSignal(str)
 
@@ -315,7 +311,6 @@ class SubtitleContentThread(QThread):
 
 
 class SubtitleDownloadThread(QThread):
-    """批量下载选中分P的全部字幕线程"""
     progress_updated = pyqtSignal(int, str)
     download_finished = pyqtSignal(bool, str)
 
@@ -389,8 +384,6 @@ class SubtitleDownloadThread(QThread):
 
 
 class SubtitleTab(QWidget):
-    """视频字幕解析 Tab 页"""
-
     _list_ready_signal = pyqtSignal(dict)
     _list_error_signal = pyqtSignal(str)
     _list_progress_signal = pyqtSignal(int, str)
@@ -600,7 +593,6 @@ class SubtitleTab(QWidget):
                     chk.setChecked(checked)
 
     def auto_parse_from_main(self, video_info):
-        """主界面解析完成后自动跟随解析"""
         if not self._is_logged_in:
             return
         bvid = (video_info or {}).get('bvid', '') or ''

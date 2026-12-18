@@ -101,7 +101,6 @@ class SkeletonWidget(QWidget):
         self._shimmer.start()
 
     def fade_out_and_delete(self):
-        """淡出后自动销毁"""
         self._shimmer.stop()
         self._fade_anim = QPropertyAnimation(self._opacity_effect, b"opacity", self)
         self._fade_anim.setDuration(250)
@@ -111,7 +110,6 @@ class SkeletonWidget(QWidget):
         self._fade_anim.start()
 
     def _rounded(self, painter, x, y, w, h, r):
-        """画圆角矩形"""
         from PyQt5.QtGui import QPainterPath
         path = QPainterPath()
         path.addRoundedRect(float(x), float(y), float(w), float(h), float(r), float(r))
@@ -179,7 +177,6 @@ class SkeletonWidget(QWidget):
 
 
 class EmojiDownloadThread(QThread):
-    """表情包图片批量下载线程"""
     progress_updated = pyqtSignal(int, int, str)
     one_finished = pyqtSignal(str, bool, str)
     all_finished = pyqtSignal(int, int)
@@ -237,7 +234,6 @@ class EmojiDownloadThread(QThread):
         self.all_finished.emit(success, fail)
 
     def _download_one(self, url, filepath):
-        """下载单张图片，返回 (ok, error)"""
         try:
             resp = requests.get(url, timeout=15, stream=True,
                                 headers={"User-Agent": "Mozilla/5.0"})
@@ -254,7 +250,6 @@ class EmojiDownloadThread(QThread):
 
     @staticmethod
     def _get_ext_from_url(url):
-        """从URL推断扩展名"""
         lower = url.lower().split("?")[0]
         for ext in (".gif", ".png", ".webp", ".jpg", ".jpeg"):
             if lower.endswith(ext):
@@ -263,7 +258,6 @@ class EmojiDownloadThread(QThread):
 
     @staticmethod
     def _sanitize_filename(name):
-        """清理文件名中的非法字符"""
         if not name:
             return "未命名"
         illegal = '\\/:*?"<>|'
@@ -277,8 +271,6 @@ class EmojiDownloadThread(QThread):
 
 
 class EmojiTab(QWidget):
-    """表情包功能 Tab 页"""
-
     _list_loaded_signal = pyqtSignal(str, bool, object, str)
     _detail_loaded_signal = pyqtSignal(str, int, bool, object, str)
     _error_signal = pyqtSignal(str)
@@ -305,7 +297,6 @@ class EmojiTab(QWidget):
         self._first_show_pending = True
 
     def showEvent(self, event):
-        """首次显示时自动加载列表型子tab"""
         super().showEvent(event)
         if self._first_show_pending:
             self._first_show_pending = False
@@ -319,7 +310,6 @@ class EmojiTab(QWidget):
             self._load_list("my")
 
     def _load_cookie_txt(self):
-        """从 cookie.txt 读取完整登录 cookie"""
         cookies = {}
         csrf_token = ""
         cookie_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookie.txt")
@@ -343,7 +333,6 @@ class EmojiTab(QWidget):
         return cookies, csrf_token
 
     def _get_cookies_from_parent(self):
-        """合并主窗口 parser 与 cookie.txt 的 cookie，确保登录态完整"""
         cookies = {}
         csrf_token = ""
         sources = []
@@ -401,12 +390,10 @@ class EmojiTab(QWidget):
             logger.info(f"表情包Tab Cookie已刷新，来源={source}, 字段数: {len(cookies)}")
 
     def _has_login(self):
-        """判断是否有登录态"""
         cookies, _, _ = self._get_cookies_from_parent()
         return bool(cookies.get("SESSDATA"))
 
     def _init_network(self):
-        """初始化网络管理器"""
         self.network_manager = QNetworkAccessManager()
         self._pending_thumbs = {}
 
@@ -699,7 +686,6 @@ class EmojiTab(QWidget):
             self._update_login_status(key)
 
     def _update_login_status(self, key):
-        """更新登录状态标签"""
         sub = self._subtabs.get(key, {})
         label = sub.get("login_label")
         if not label:
@@ -719,7 +705,6 @@ class EmojiTab(QWidget):
         return "reply"
 
     def _on_business_changed(self, key):
-        """业务场景切换，保存配置"""
         biz = self._get_business(key)
         if self.config:
             self.config.set_app_setting("emoji_business", biz)
@@ -739,7 +724,6 @@ class EmojiTab(QWidget):
         emote_grid = sub.get("emote_grid")
 
         def _make(host, kind, rows, cols):
-            """在 host 上创建/替换骨架屏，返回新 widget"""
             old_key = "skeleton_left" if kind == "list" else "skeleton_right"
             old = sub.get(old_key)
             if old is not None:
@@ -765,7 +749,6 @@ class EmojiTab(QWidget):
         sub.get("info_label").setText("加载中...")
 
     def eventFilter(self, obj, event):
-        """跟踪 host大小变化，同步对应骨架屏几何"""
         from PyQt5.QtCore import QEvent
         if event.type() == QEvent.Resize:
             for sub in self._subtabs.values():
@@ -805,7 +788,6 @@ class EmojiTab(QWidget):
                         pass
 
     def _load_list(self, key):
-        """加载表情包列表"""
         if not self.emoji_parser:
             self._error_signal.emit("解析器未初始化")
             return
@@ -842,7 +824,6 @@ class EmojiTab(QWidget):
         t.start()
 
     def _load_byid(self, key):
-        """按ID查询表情包明细"""
         if not self.emoji_parser:
             self._error_signal.emit("解析器未初始化")
             return
@@ -884,7 +865,6 @@ class EmojiTab(QWidget):
         t.start()
 
     def _on_list_loaded(self, key, success, data, error):
-        """列表加载完成回调"""
         sub = self._subtabs.get(key, {})
         if not sub:
             return
@@ -961,14 +941,12 @@ class EmojiTab(QWidget):
             QTimer.singleShot(150, lambda: self._auto_load_tab("all"))
 
     def _auto_load_tab(self, key):
-        """自动加载指定子tab"""
         if key in self._auto_loaded_keys:
             return
         if key in self._subtabs and self.emoji_parser:
             self._load_list(key)
 
     def _populate_pkg_list(self, key, packages):
-        """填充左侧表情包列表"""
         sub = self._subtabs.get(key, {})
         pkg_list = sub.get("pkg_list")
         if pkg_list is None:
@@ -990,7 +968,6 @@ class EmojiTab(QWidget):
         QTimer.singleShot(50, lambda: self._load_visible_pkg_thumbs(key))
 
     def _filter_pkg_list(self, key):
-        """按搜索关键词过滤左侧表情包列表"""
         sub = self._subtabs.get(key, {})
         all_pkgs = sub.get("packages", []) or []
         search_input = sub.get("pkg_search_input")
@@ -1015,7 +992,6 @@ class EmojiTab(QWidget):
             info_label.setText(f"过滤结果：{len(filtered)} / {len(all_pkgs)} 个表情包")
 
     def _show_pkg_context_menu(self, key, pos):
-        """表情包列表右键菜单"""
         from PyQt5.QtWidgets import QApplication, QMenu
         sub = self._subtabs.get(key, {})
         pkg_list = sub.get("pkg_list")
@@ -1073,7 +1049,6 @@ class EmojiTab(QWidget):
             self._download_whole(key)
 
     def _show_emote_context_menu(self, key, pos):
-        """表情网格右键菜单"""
         from PyQt5.QtWidgets import QApplication, QMenu
         sub = self._subtabs.get(key, {})
         grid = sub.get("emote_grid")
@@ -1198,7 +1173,6 @@ class EmojiTab(QWidget):
             QTimer.singleShot(150, lambda: self._load_visible_pkg_thumbs(key, _retry_count + 1))
 
     def _load_pkg_thumb(self, item, url):
-        """异步加载表情包封面缩略图"""
         if not url:
             return
         try:
@@ -1211,7 +1185,6 @@ class EmojiTab(QWidget):
             logger.warning(f"加载封面失败: {e}")
 
     def _on_thumb_loaded(self, reply):
-        """缩略图加载完成"""
         if reply is None or sip.isdeleted(reply):
             return
         info = self._pending_thumbs.pop(reply, None)
@@ -1272,7 +1245,6 @@ class EmojiTab(QWidget):
         self._load_package_detail(key, pkg_id)
 
     def _load_package_detail(self, key, pkg_id):
-        """后台线程拉取单个表情包明细"""
         if not self.emoji_parser:
             return
         biz = self._get_business(key)
@@ -1297,7 +1269,6 @@ class EmojiTab(QWidget):
         t.start()
 
     def _on_detail_loaded(self, key, pkg_id, success, emote_list, error):
-        """单个表情包明细加载完成"""
         sub = self._subtabs.get(key, {})
         if not sub:
             return
@@ -1317,7 +1288,6 @@ class EmojiTab(QWidget):
         self._render_emote_grid(key, pkg, emote_list or [])
 
     def _render_emote_grid(self, key, pkg, emotes):
-        """渲染表情网格"""
         sub = self._subtabs.get(key, {})
         grid = sub.get("emote_grid")
         if grid is None:
@@ -1331,7 +1301,6 @@ class EmojiTab(QWidget):
         self._populate_emote_grid(key, pkg, emotes or [])
 
     def _populate_emote_grid(self, key, pkg, emotes):
-        """填充表情网格"""
         sub = self._subtabs.get(key, {})
         grid = sub.get("emote_grid")
         if grid is None:
@@ -1368,7 +1337,6 @@ class EmojiTab(QWidget):
         self._set_status(f"已加载 {title} 的 {count} 个表情")
 
     def _filter_emote_grid(self, key):
-        """按搜索关键词过滤表情网格"""
         sub = self._subtabs.get(key, {})
         all_emotes = sub.get("current_emotes", []) or []
         pkg = sub.get("current_pkg")
@@ -1392,7 +1360,6 @@ class EmojiTab(QWidget):
             info_label.setText(f"过滤结果：{len(filtered)} / {len(all_emotes)} 个表情")
 
     def _load_emote_thumb(self, item, url):
-        """异步加载表情缩略图"""
         if not url:
             return
         try:
@@ -1442,7 +1409,6 @@ class EmojiTab(QWidget):
             grid.clearSelection()
 
     def _get_selected_emotes(self, key):
-        """获取当前选中的表情对象列表"""
         sub = self._subtabs.get(key, {})
         grid = sub.get("emote_grid")
         emotes = []
@@ -1453,7 +1419,6 @@ class EmojiTab(QWidget):
         return emotes
 
     def _start_download(self, key, emotes, package_name):
-        """启动下载"""
         if not emotes:
             QMessageBox.warning(self, "提示", "没有可下载的表情")
             return
@@ -1490,7 +1455,6 @@ class EmojiTab(QWidget):
         self.download_thread.start()
 
     def _download_selected(self, key):
-        """下载选中的表情"""
         emotes = self._get_selected_emotes(key)
         if not emotes:
             QMessageBox.information(self, "提示", "请先在右侧网格中选择表情")
@@ -1501,7 +1465,6 @@ class EmojiTab(QWidget):
         self._start_download(key, emotes, pkg_name)
 
     def _download_whole(self, key):
-        """下载整个表情包"""
         sub = self._subtabs.get(key, {})
         pkg = sub.get("current_pkg")
         if not pkg:
@@ -1570,7 +1533,6 @@ class EmojiTab(QWidget):
         QMessageBox.warning(self, "提示", msg)
 
     def cleanup(self):
-        """资源清理"""
         try:
             if self.download_thread and self.download_thread.isRunning():
                 self.download_thread.stop()
@@ -1590,5 +1552,4 @@ class EmojiTab(QWidget):
 
 
 def sub_tabs_title(key):
-    """子tab标题映射"""
     return {"my": "我的表情包", "all": "所有表情包", "byid": "按ID查询"}.get(key, "表情包")

@@ -20,8 +20,6 @@ BUSINESS_MAP = {
 
 
 class EmojiParser:
-    """B站表情包API封装"""
-
     def __init__(self, config=None, cookies=None, csrf_token=""):
         self.config = config
         self.cookies = cookies or {}
@@ -43,7 +41,6 @@ class EmojiParser:
                 self.session.cookies.set(k, v, domain=".bilibili.com")
 
     def update_cookies(self, cookies, csrf_token=""):
-        """更新Cookie和CSRF Token"""
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session.cookies.clear()
@@ -53,7 +50,6 @@ class EmojiParser:
         logger.info(f"表情包API Cookie已更新，共{len(self.cookies)}个字段")
 
     def _get(self, url, params=None):
-        """GET请求"""
         try:
             resp = self.session.get(url, params=params, timeout=15)
             resp.raise_for_status()
@@ -71,7 +67,6 @@ class EmojiParser:
             return {"success": False, "error": f"解析错误: {str(e)}"}
 
     def _format_package(self, pkg):
-        """格式化表情包对象，提取关键字段"""
         if not isinstance(pkg, dict):
             return None
         emote_list = []

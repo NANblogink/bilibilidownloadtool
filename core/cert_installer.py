@@ -7,7 +7,6 @@ import tempfile
 
 
 def is_admin():
-    """检查是否以管理员权限运行"""
     try:
         return ctypes.windll.shell32.IsUserAnAdmin()
     except Exception:
@@ -15,11 +14,10 @@ def is_admin():
 
 
 def relaunch_as_admin():
-    """以管理员权限重新启动自己"""
     params = " ".join(f'"{a}"' for a in sys.argv)
     try:
         ret = ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", sys.executable, params, None, 1  # SW_SHOWNORMAL
+            None, "runas", sys.executable, params, None, 1
         )
         if ret > 32:
             return True
@@ -120,20 +118,18 @@ def auto_install_cert(silent=True):
 
 
 def install_cert(cer_path, store_name, store_location="LocalMachine"):
-    """用 certutil 安装证书到指定存储区"""
     if store_location == "LocalMachine":
         args = ["certutil", "-addstore", "-f", store_name, cer_path]
     else:
         args = ["certutil", "-user", "-addstore", "-f", store_name, cer_path]
 
     try:
-        # 免黑窗
         result = subprocess.run(
             args,
             capture_output=True,
             text=True,
             timeout=30,
-            creationflags=0x08000000,  # CREATE_NO_WINDOW
+            creationflags=0x08000000,
         )
         return result.returncode == 0, result.stdout + result.stderr
     except Exception as e:

@@ -8,7 +8,6 @@ logger = logging.getLogger(__name__)
 
 
 def _extract_space_search_keyword(url):
-    """从 UP 主空间搜索页链接中取 keyword，取不到返回空串"""
     try:
         from urllib.parse import urlparse, parse_qs, unquote
         q = parse_qs(urlparse(url).query)

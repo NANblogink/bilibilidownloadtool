@@ -184,7 +184,6 @@ def _ui_state_uri(kind):
 
 
 def ui_state_html(kind, size=14):
-    """界面状态图标：取图标库（assets/icons）里的图标，替换原来的 emoji。"""
     uri = _ui_state_uri(kind)
     if not uri:
         return ""
@@ -4354,7 +4353,6 @@ def _get_web_channel_cls():
 
 
 def _is_bilibili_cookie_domain(domain):
-    """只回写 B 站域名的 Cookie，避免把极验页面的第三方 Cookie 带进解析器。"""
     d = (domain or '').strip().lower().lstrip('.')
     return d == 'bilibili.com' or d.endswith('.bilibili.com')
 
@@ -4363,12 +4361,10 @@ _CAPTCHA_IDENTITY_COOKIES = {'SESSDATA', 'DedeUserID', 'DedeUserID__ckMd5', 'sid
 
 
 def _should_sync_captcha_cookie(name, domain):
-    """只同步非登录身份的 B 站 Cookie，避免验证码窗口覆盖当前账号。"""
     return _is_bilibili_cookie_domain(domain) and name not in _CAPTCHA_IDENTITY_COOKIES
 
 
 def _webengine_runtime_ready():
-    """检查 QtWebEngine 运行资源，避免资源缺失时创建 WebEngine 导致原生崩溃。"""
     try:
         import os
         from PyQt5.QtCore import QLibraryInfo
@@ -25918,7 +25914,6 @@ class BilibiliDownloader(BaseWindow):
         logger.info("更新状态标签为'正在获取收藏内容...'")
         self.status_label.setText("正在获取收藏内容...")
 
-        # 每次切换收藏夹递增序号；旧线程回来的数据一律丢弃，避免污染新列表。
         self._fav_load_seq = getattr(self, '_fav_load_seq', 0) + 1
         load_seq = self._fav_load_seq
         old_dialog = getattr(self, '_fav_loading_dialog', None)
@@ -32891,8 +32886,6 @@ class BilibiliDownloader(BaseWindow):
             return False
 
     def _hide_to_tray(self):
-        """关闭窗口时最小化到托盘：只隐藏主窗口，不触发任何退出清理（保留录制/下载等后台任务）。
-        已隐藏返回 True；未勾选设置、托盘不可用返回 False，由调用方走正常退出流程。"""
         if not self._minimize_to_tray_enabled():
             return False
         try:

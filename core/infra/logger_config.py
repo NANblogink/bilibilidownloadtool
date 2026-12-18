@@ -307,7 +307,6 @@ def copy_logs_to_clipboard():
 
 
 def _copy_path_to_clipboard(file_path):
-    """将文件路径复制到剪贴板"""
     abs_path = os.path.abspath(file_path)
     logger = logging.getLogger(__name__)
 

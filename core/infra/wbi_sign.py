@@ -30,7 +30,6 @@ class WbiSign:
 
     @staticmethod
     def _generate_dm_params(params):
-        """补充 B 站风控所需的 dm_img 参数。参考 bilibili-api 实现。"""
         dm_rand = "ABCDEFGHIJK"
         params.update({
             "dm_img_list": "[]",

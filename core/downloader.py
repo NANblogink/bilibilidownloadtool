@@ -32,7 +32,6 @@ _CDN_MIRROR_HOSTS = [
 
 
 def _swap_cdn_host(url, step=1):
-    """把 bilivideo 直链的 CDN 域名轮换到备用镜像，路径与签名参数保持不变。"""
     try:
         from urllib.parse import urlsplit, urlunsplit
         parts = urlsplit(url)
@@ -286,7 +285,6 @@ class EpisodeDownloadThread(QThread):
             if not os.path.exists(self.save_path):
                 os.makedirs(self.save_path, exist_ok=True)
 
-            # UUID防线程冲突
             import uuid
             test_file = os.path.join(self.save_path, f"permission_test_{uuid.uuid4().hex[:8]}.tmp")
             try:
@@ -427,7 +425,6 @@ class EpisodeDownloadThread(QThread):
                     kid = self.ep_info.get('kid', None)
                 selected_qn = int(self.selected_qn) if str(self.selected_qn).isdigit() else self.selected_qn
                 if selected_qn not in video_urls:
-                    # 字符串匹配兼容旧数据
                     if str(selected_qn) in video_urls:
                         selected_qn = str(selected_qn)
                     else:
@@ -456,7 +453,6 @@ class EpisodeDownloadThread(QThread):
                 video_urls = play_info.get('video_urls', {})
                 selected_qn = int(self.selected_qn) if str(self.selected_qn).isdigit() else self.selected_qn
                 if selected_qn not in video_urls:
-                    # 字符串匹配兼容旧数据
                     if str(selected_qn) in video_urls:
                         selected_qn = str(selected_qn)
                     elif video_urls:
@@ -684,7 +680,7 @@ class EpisodeDownloadThread(QThread):
 
     def _find_video_url(self, video_urls, selected_qn, selected_codecid=0, video_output_codec=None):
         codec_name_map = {"h264": 7, "hevc": 12, "av1": 13, "vp9": 14, "auto": None}
-        codec_priority = {12: 0, 13: 1, 7: 2, 14: 3}  #HEVC>AV1>H26
+        codec_priority = {12: 0, 13: 1, 7: 2, 14: 3}
 
         target_codecid = selected_codecid
         if not target_codecid and video_output_codec:
@@ -713,7 +709,7 @@ class EpisodeDownloadThread(QThread):
                 def sort_key(entry):
                     codecid = entry[1]
                     if codecid == target_codecid:
-                        return 0  # 精确匹配最高优先
+                        return 0
                     return codec_priority.get(codecid, 99)
                 matching_entries.sort(key=sort_key)
             best_key, best_codecid = matching_entries[0]
@@ -722,7 +718,7 @@ class EpisodeDownloadThread(QThread):
 
         if selected_qn in video_urls:
             logger.info(f"[编码选择] 纯qn匹配: {selected_qn}")
-            return video_urls[selected_qn], 7  # 默认AVC
+            return video_urls[selected_qn], 7
 
         if str(selected_qn) in video_urls:
             logger.info(f"[编码选择] 字符串qn匹配: {str(selected_qn)}")
@@ -736,7 +732,6 @@ class EpisodeDownloadThread(QThread):
         raise Exception(f"未找到匹配的视频流: qn={selected_qn}")
 
     def _sequence_number(self):
-        """当前集应使用的序号：优先任务级起始序号，否则用集内偏移"""
         try:
             base = int(self.seq_number or 0)
         except Exception:
@@ -749,7 +744,6 @@ class EpisodeDownloadThread(QThread):
             return 1
 
     def _seq_prefix(self):
-        """文件名序号前缀，如 '01. ' / '001. '；未启用时返回空串"""
         try:
             digits = int(self.config.get_app_setting("filename_sequence_digits", 2)) if self.config else 0
         except Exception:
@@ -760,7 +754,6 @@ class EpisodeDownloadThread(QThread):
         return f"{self._sequence_number():0{digits}d}. "
 
     def _template_context(self, base_title):
-        """按当前集的信息构造文件名模板变量。"""
         try:
             import filename_template as _ft
         except Exception:
@@ -813,7 +806,6 @@ class EpisodeDownloadThread(QThread):
         )
 
     def _render_via_template(self, base_title):
-        """按用户自定义模板渲染文件名；未配置模板时返回 None。"""
         if not self.config:
             return None
         try:
@@ -894,8 +886,6 @@ class EpisodeDownloadThread(QThread):
                 if not merge_result:
                     raise Exception(f"合并失败：{merge_error}" if merge_error else "合并失败")
             else:
-                # 无音轨：m4s 原始流直接改扩展名会让容器与后缀不符，
-                # 资源管理器里的时长/码率会显示为空，先做一次无损重封装
                 self.progress_updated.emit(self.ep_index, 92, "正在重新封装视频...")
                 _pack_ok, _pack_err = False, ""
                 try:
@@ -979,7 +969,6 @@ class EpisodeDownloadThread(QThread):
         except Exception:
             return
 
-        # --- 1. 上次删除失败记录 ---
         cache_file = os.path.join(cache_dir, "_pending_cleanup.txt")
         if os.path.exists(cache_file):
             try:
@@ -998,7 +987,6 @@ class EpisodeDownloadThread(QThread):
             except Exception:
                 pass
 
-        # --- 2. 清遗留临时文件 ---
         try:
             if os.path.isdir(cache_dir):
                 now = time.time()
@@ -1066,7 +1054,6 @@ class DownloadManager(QObject):
         self.scheduler_thread.start()
 
     def _emit_preflight_error(self, task_id, message):
-        """记录并广播下载前置检查失败原因"""
         self._last_preflight_error = str(message or "")
         self._last_preflight_error_time = time.time()
         logger.error(f"任务{task_id}：{self._last_preflight_error}")
@@ -1233,8 +1220,8 @@ class DownloadManager(QObject):
         task_parser = self.parser_template
 
         download_content_type = download_params.get('download_content_type', 0)
-        download_video = download_content_type in (0, 2)  # 有声或仅视频下视频
-        download_audio = download_content_type in (0, 1)  # 有声或仅音频下音频
+        download_video = download_content_type in (0, 2)
+        download_audio = download_content_type in (0, 1)
         download_danmaku = download_params.get('download_danmaku', False)
         download_cover = download_params.get('download_cover', False)
         download_subtitle = download_params.get('download_subtitle', False)
@@ -1367,7 +1354,6 @@ class DownloadManager(QObject):
         
         logger.info(f"收到下载请求，任务ID：{task_id}，集数：{len(episodes)}，视频下载：{download_video}，弹幕下载：{download_danmaku}，弹幕格式：{danmaku_format}，视频格式：{video_format}，音频格式：{audio_format}")
 
-        # 新一轮下载，清空上次的前置检查失败提示
         self._last_preflight_error = ""
 
         if not episodes:
@@ -1389,7 +1375,6 @@ class DownloadManager(QObject):
                 if not os.path.exists(save_path):
                     os.makedirs(save_path, exist_ok=True)
 
-                # UUID防线程冲突
                 import uuid
                 test_file = os.path.join(save_path, f"permission_test_{uuid.uuid4().hex[:8]}.tmp")
                 with open(test_file, 'w') as f:
@@ -1480,7 +1465,6 @@ class DownloadManager(QObject):
             )
             return
         self._recent_submit[_dedup_sig] = _now
-        # 清过期防字典膨胀
         if len(self._recent_submit) > 200:
             self._recent_submit = {k: v for k, v in self._recent_submit.items() if _now - v < 60}
 
@@ -1568,7 +1552,6 @@ class DownloadManager(QObject):
                 else:
                     logger.warning(f"[编码选择] 设置的编码({video_output_codec}, codecid={preferred_codecid})不可用，将回退")
 
-        # 3. 回退AVC优先
         for codecid in [7, 12, 13]:
             url = video_urls.get((int(selected_qn), codecid))
             if url:
@@ -1579,7 +1562,6 @@ class DownloadManager(QObject):
                     logger.info(f"[编码选择] 回退使用可用编码: {codec_name} (qn={selected_qn})")
                 return url, codecid
 
-        # 4. 最终回退：纯 qn 查找
         url = video_urls.get(str(selected_qn)) or video_urls.get(int(selected_qn), '')
         if url:
             logger.warning(f"[编码选择] 未找到(qn, codecid)格式的URL，使用纯qn回退 (qn={selected_qn})")
@@ -1587,7 +1569,6 @@ class DownloadManager(QObject):
         return '', 0
 
     def _asset_template_context(self, task_info, ep_index, ep_info, base_title):
-        """按资源类型构造文件名模板变量。"""
         try:
             import filename_template as _ft
         except Exception:
@@ -1649,7 +1630,6 @@ class DownloadManager(QObject):
         )
 
     def _render_asset_name(self, asset, task_info, ep_index, ep_info, base_title):
-        """按资源类型渲染文件名；未配置模板返回 None。"""
         try:
             import filename_template as _ft
         except Exception:
@@ -1749,7 +1729,6 @@ class DownloadManager(QObject):
                         ep_info.get('name', '')
                     ]
                     actual_title = next((t for t in title_candidates if t), '')
-                    # "第4集" 格式防重复包裹
                     ep_prefix = ep_idx if '第' in str(ep_idx) else f"第{ep_idx}集"
                     if add_episode_prefix:
                         ep_title = f"{ep_prefix}_{actual_title}" if actual_title else ep_prefix
@@ -1765,7 +1744,6 @@ class DownloadManager(QObject):
                     ]
                     actual_title = next((t for t in title_candidates if t), '')
                     ep_idx = ep_info.get('ep_index', ep_index + 1)
-                    # "第4集" 格式防重复包裹
                     ep_prefix = ep_idx if '第' in str(ep_idx) else f"第{ep_idx}集"
                     if add_episode_prefix:
                         ep_title = f"{ep_prefix}_{actual_title}" if actual_title else ep_prefix
@@ -1776,7 +1754,7 @@ class DownloadManager(QObject):
                 else:
                     title_candidates = [
                         ep_info.get('ep_title', ''),
-                        ep_info.get('part', ''),  # 分P标题
+                        ep_info.get('part', ''),
                         ep_info.get('title', ''),
                         ep_info.get('name', '')
                     ]
@@ -1823,7 +1801,6 @@ class DownloadManager(QObject):
                 if not os.path.exists(task_info['save_path']):
                     os.makedirs(task_info['save_path'], exist_ok=True)
 
-                # UUID防线程冲突
                 import uuid
                 test_file = os.path.join(task_info['save_path'], f"permission_test_{uuid.uuid4().hex[:8]}.tmp")
                 with open(test_file, 'w') as f:
@@ -1908,7 +1885,6 @@ class DownloadManager(QObject):
                     if download_video and not video_url:
                         raise Exception("无有效视频链接")
                     if download_audio and not audio_url:
-                        # 仅音频须有音轨
                         if download_content_type == 1:
                             raise Exception("无有效音频链接")
 
@@ -1933,8 +1909,6 @@ class DownloadManager(QObject):
                     output_path = os.path.join(task_info['save_path'],
                                                f"{_audio_name or clean_title}.{audio_format}")
                     output_path = get_unique_filename(output_path)
-                    # m4s 原始流必须经 ffmpeg 封装/转码后再交付，否则扩展名与容器不符：
-                    # 资源管理器属性里时长/比特率全空，部分播放器也打不开
                     self.episode_progress_updated.emit(task_id, ep_index, 99, "正在封装音频...")
                     _packed, _pack_err = False, ""
                     _audio_parser = task_info.get('parser')
@@ -1954,7 +1928,7 @@ class DownloadManager(QObject):
                                        f"（{_pack_err or '未知原因'}），回退为直接改扩展名")
                         move_file_no_copy(audio_path, output_path, logger=logger)
                     try:
-                        temp_files.remove(audio_path)  # 已移出/已清理，不再纳入临时清理
+                        temp_files.remove(audio_path)
                     except ValueError:
                         pass
                     self.episode_progress_updated.emit(task_id, ep_index, 100, "音频下载完成")
@@ -1969,7 +1943,6 @@ class DownloadManager(QObject):
                     output_path = os.path.join(task_info['save_path'],
                                                f"{_video_name or clean_title}.{video_format}")
                     output_path = get_unique_filename(output_path)
-                    # 同上：无声视频同样要重新封装，保证容器与后缀一致、moov 前置
                     self.episode_progress_updated.emit(task_id, ep_index, 99, "正在重新封装视频...")
                     _packed_v, _pack_err_v = False, ""
                     _video_parser = task_info.get('parser')
@@ -1995,7 +1968,7 @@ class DownloadManager(QObject):
                     self.episode_progress_updated.emit(task_id, ep_index, 100, "视频下载完成（无声）")
                     logger.info(f"任务{task_id}：第{ep_index+1}集视频下载完成（无声）：{output_path}")
 
-                else:  # 内容类型为0
+                else:
                     has_audio = bool(audio_url)
 
                     if has_audio:
@@ -2010,7 +1983,7 @@ class DownloadManager(QObject):
                         if _mt >= 3:
                             video_path = self._download_media_with_retry(task_id, video_url, "video", bvid, ep_index, kid, ep_info)
                             if not video_path:
-                                pass  # 下方统一检查
+                                pass
                             else:
                                 audio_path = self._download_media_with_retry(task_id, audio_url, "audio", bvid, ep_index, kid, ep_info)
                         else:
@@ -2107,7 +2080,6 @@ class DownloadManager(QObject):
                                 if not merge_result:
                                     raise Exception(f"合并失败：{merge_error}" if merge_error else "合并失败")
                             else:
-                                # 无音轨（content_type=0 且无音频流）：同样先重封装
                                 self.episode_progress_updated.emit(
                                     task_id, ep_index, 92, "正在重新封装视频...")
                                 _pack_ok, _pack_err = False, ""
@@ -2168,7 +2140,6 @@ class DownloadManager(QObject):
                                         'SRT': '.srt',
                                         'JSON': '.json'
                                     }.get(danmaku_format, '.xml')
-                                    # 弹幕跟随视频文件主名，保证播放器能自动加载
                                     _dm_base = self._render_asset_name(
                                         'danmaku', task_info, ep_index, ep_info, clean_title)
                                     if _dm_base:
@@ -2373,7 +2344,6 @@ class DownloadManager(QObject):
                 pass
 
     def _convert_subtitle_to_srt(self, subtitle_json):
-        """将B站字幕JSON格式转换为SRT格式"""
         try:
             body = subtitle_json.get('body', [])
             if not body:
@@ -2562,7 +2532,6 @@ class DownloadManager(QObject):
                     ep_info['audio_url'] = audio_url
                     ep_info['kid'] = kid
                 else:
-                    # 有缓存也须重取音频
                     cid = ep_info.get('cid', '')
                     if cid:
                         audio_quality = task_info.get('audio_quality', 30280)
@@ -2787,7 +2756,6 @@ class DownloadManager(QObject):
 
                 current_progress = int(p)
                 if abs(current_progress - last_progress) >= 3 or time_diff >= 1.5:
-                    # 只加一次锁
                     self._mutex.lock()
                     task_info = self.active_tasks.get(task_id)
                     if task_info:

@@ -70,7 +70,6 @@ class CloudService:
 
     @staticmethod
     def _get_client_id_file_path():
-        """主路径：优先用户数据目录。"""
         return CloudService._get_client_id_file_paths()[0]
 
     @staticmethod
@@ -288,7 +287,6 @@ class CloudService:
                 "platform": self.platform,
                 "channel": channel,
             }
-            # 正式版更新检查只需版本/平台/通道，不上传设备标识。
             if channel == "beta" and self._client_id:
                 params["client_id"] = self._client_id
             resp = self.session.get(
@@ -649,7 +647,6 @@ class CloudService:
         logger.info(f"API Token已设置")
 
     def check_version_blacklist(self):
-        """检查当前版本是否被拉黑"""
         try:
             resp = self.session.get(
                 f"{API_BASE}/blacklist/",
@@ -669,7 +666,6 @@ class CloudService:
         return {"blocked": False}
 
     def check_hotfix(self):
-        """检查是否有热修复补丁"""
         try:
             resp = self.session.get(
                 f"{API_BASE}/hotfix/",
@@ -689,7 +685,6 @@ class CloudService:
         return {"has_hotfix": False}
 
     def download_hotfix(self, hotfix_id, save_path):
-        """下载热修复补丁"""
         try:
             url = f"{API_BASE}/hotfix/?action=download&id={hotfix_id}"
             return self._download_single(url, save_path)
@@ -698,7 +693,6 @@ class CloudService:
             return False
 
     def apply_hotfix(self, hotfix_path):
-        """应用热修复补丁"""
         try:
             import zipfile
             target_dir = os.path.dirname(os.path.abspath(hotfix_path))
@@ -716,7 +710,6 @@ class CloudService:
             return False
 
     def check_gray_release(self, version=None):
-        """检查客户端是否在灰度发布范围内"""
         try:
             resp = self.session.get(
                 f"{API_BASE}/gray/",
@@ -759,7 +752,6 @@ class CloudService:
         return {"authorized": False, "reason": "network_error"}
 
     def get_abtest_variant(self, test_key):
-        """获取A/B测试分配的实验组"""
         try:
             resp = self.session.get(
                 f"{API_BASE}/abtest/",
@@ -779,7 +771,6 @@ class CloudService:
         return None
 
     def get_emergency_notices(self):
-        """获取紧急公告列表"""
         try:
             resp = self.session.get(
                 f"{API_BASE}/emergency/",
@@ -799,7 +790,6 @@ class CloudService:
         return []
 
     def submit_feedback(self, feedback_type, title, content, contact="", system_info=""):
-        """提交用户反馈"""
         try:
             resp = self.session.post(
                 f"{API_BASE}/feedback/",
@@ -821,7 +811,6 @@ class CloudService:
         return None
 
     def get_full_cloud_status(self):
-        """一次性获取所有云端状态"""
         result = {
             "blacklisted": False,
             "hotfix": {"has_hotfix": False},

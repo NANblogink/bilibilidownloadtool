@@ -57,7 +57,6 @@ def _download_file(url, save_path, progress_callback=None):
 
 
 def _probe_source_speed(url, probe_bytes=262144, timeout=6):
-    """探测单个源实际吞吐（字节/秒），失败返回 0。"""
     try:
         resp = requests.get(url, stream=True, timeout=timeout, headers={
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -82,7 +81,6 @@ def _probe_source_speed(url, probe_bytes=262144, timeout=6):
 
 
 def _rank_sources_by_speed(urls, budget=5.0):
-    """并发探测各源吞吐，按实测速度排序；总探测时间不超过 budget 秒，超时的源排最后。"""
     urls = [u for u in (urls or []) if u]
     if len(urls) <= 1:
         return urls
@@ -118,7 +116,6 @@ def _rank_sources_by_speed(urls, budget=5.0):
 
 
 def _download_from_sources(urls, save_path, progress_callback=None):
-    """多源并发测速后按最快优先下载，失败自动换下一个源。"""
     last_err = ''
     for url in _rank_sources_by_speed(urls):
         try:
@@ -175,7 +172,6 @@ def _extract_tar(archive_path, target_dir, progress_callback=None):
 
 
 def _extract_archive(archive_path, target_dir, progress_callback=None):
-    """按扩展名分派到 zip / tar 解压器。"""
     low = archive_path.lower()
     if low.endswith('.zip'):
         return _extract_zip(archive_path, target_dir, progress_callback)
@@ -198,7 +194,6 @@ def _copy_if_needed(src, dst):
 
 
 def install_tools_from_local_archive(archive_path, dest_dir, progress_callback=None):
-    """解压安装包内置的 tools.tar.xz，离线安装 ffmpeg/bento4，避免联网下载。"""
     results = {'ffmpeg_installed': False, 'bento4_installed': False}
 
     def update(p, m):
@@ -397,7 +392,6 @@ class ToolManager:
         logger.info(f"Bento4 mp4decrypt: {self.mp4decrypt_path} (存在: {os.path.exists(self.mp4decrypt_path)})")
 
     def _fallback_to_local_tools(self):
-        """如果install_dir下的工具不存在，尝试从本地/项目目录找到并使用"""
         need_ffmpeg = not os.path.exists(self.ffmpeg_path)
         need_bento4 = not os.path.exists(self.mp4decrypt_path)
 
@@ -462,7 +456,6 @@ class ToolManager:
             return False
 
     def _looks_like_tool_home(self, root):
-        """判断 root 下是否已有随仓库/安装包分发的 ffmpeg 或 bento4 目录。"""
         if not root or not os.path.isdir(root):
             return False
         for sub in ('ffmpeg', 'bento4'):
@@ -696,7 +689,6 @@ class ToolManager:
                 need_bento4 = need_bento4 and not results['bento4_installed']
 
             if need_ffmpeg or need_bento4:
-                # 安装包自带 tools.tar.xz 时优先本地解压，避免联网下载
                 _local_archive = os.path.join(self.install_dir, 'tools.tar.xz')
                 if not os.path.isfile(_local_archive):
                     _local_archive = os.path.join(os.path.dirname(self.install_dir), 'tools.tar.xz')
