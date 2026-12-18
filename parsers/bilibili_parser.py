@@ -4464,6 +4464,20 @@ class BilibiliParser:
             access_notice = self._build_access_notice(
                 media_type, is_charging_content, _access_info, collection,
                 bool(play_info.get('success')) and not bool(play_info.get('is_truncated')))
+            _folder_owner = {}
+            _folder_season = ''
+            _folder_page_count = 0
+            try:
+                if media_type == "video" and 'video_info' in locals() and isinstance(video_info, dict):
+                    _folder_owner = video_info.get('owner') or {}
+                    _folder_season = (video_info.get('ugc_season') or {}).get('title') or ''
+                    _folder_page_count = len(video_info.get('pages') or [])
+                elif media_type == "bangumi":
+                    _folder_season = (bangumi_info or {}).get('season_title') or ''
+                elif media_type == "cheese":
+                    _folder_season = (cheese_info or {}).get('season_title') or ''
+            except Exception:
+                pass
             logger.info(f"媒体信息解析成功: {title}，总时长: {total_duration}秒，预估大小: {estimated_size_str}（大小估算依据：视频带宽={_bw_dbg}，音频带宽={play_info.get('audio_bandwidth')}）")
             
             return {
@@ -4501,6 +4515,9 @@ class BilibiliParser:
                 "available_duration_ms": _avail_ms_top,
                 "preview_notice": preview_notice,
                 "access_notice": access_notice,
+                "owner": _folder_owner,
+                "season_title": _folder_season,
+                "page_count": _folder_page_count,
             }
         except Exception as e:
             logger.error(f"解析媒体信息失败: {str(e)}")

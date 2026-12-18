@@ -70,6 +70,91 @@ def get_cache_dir(config=None, prefer_dir=None):
         return os.path.join(_pathsetup.project_root(), "temp")
 
 
+_WIN_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
+def _clean_folder_segment(name, max_len=60):
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    for c in illegal_filename_chars():
+        s = s.replace(c, "_")
+    s = "".join(ch for ch in s if ord(ch) >= 32)
+    s = s.strip(" .")
+    if not s:
+        return ""
+    if s.upper() in _WIN_RESERVED_NAMES:
+        s = s + "_"
+    return s[:max_len].rstrip(" .")
+
+
+def resolve_media_subfolders(video_info, config):
+    try:
+        if not isinstance(video_info, dict) or config is None:
+            return []
+        use_author = bool(config.get_app_setting("use_author_folder", False))
+        use_collect = bool(config.get_app_setting("use_collection_folder", False))
+        if not use_author and not use_collect:
+            return []
+        if video_info.get("is_bangumi") or video_info.get("is_cheese"):
+            if not use_collect:
+                return []
+            if video_info.get("is_bangumi"):
+                season = (video_info.get("bangumi_info") or {}).get("season_title") or ""
+            else:
+                season = (video_info.get("cheese_info") or {}).get("season_title") or ""
+            season = _clean_folder_segment(season or video_info.get("season_title") or "")
+            return [season] if season else []
+        owner = video_info.get("owner") or {}
+        author = _clean_folder_segment(owner.get("name") if isinstance(owner, dict) else "")
+        if not author:
+            author = _clean_folder_segment(video_info.get("author") or "")
+        collect = ""
+        ugc_season = video_info.get("ugc_season") or {}
+        if isinstance(ugc_season, dict):
+            collect = ugc_season.get("title") or ugc_season.get("name") or ""
+        if not collect:
+            collect = video_info.get("season_title") or ""
+        if not collect:
+            try:
+                if int(video_info.get("page_count") or 0) > 1:
+                    collect = video_info.get("title") or ""
+            except (TypeError, ValueError):
+                pass
+        collect = _clean_folder_segment(collect)
+        mode = config.get_app_setting("collection_folder_mode", "author") or "author"
+        segments = []
+        if use_collect and collect and mode == "root":
+            segments.append(collect)
+        else:
+            if use_author and author:
+                segments.append(author)
+            if use_collect and collect:
+                segments.append(collect)
+        return segments
+    except Exception:
+        return []
+
+
+def apply_media_subfolders(save_path, video_info, config):
+    try:
+        if not save_path:
+            return save_path
+        segments = resolve_media_subfolders(video_info, config)
+        if not segments:
+            return save_path
+        base = os.path.normpath(save_path)
+        if os.path.normcase(base).endswith(os.sep + os.path.normcase(os.path.join(*segments))):
+            return base
+        return os.path.join(base, *segments)
+    except Exception:
+        return save_path
+
+
 class EpisodeDownloadThread(QThread):
     progress_updated = pyqtSignal(int, int, str)
     episode_finished = pyqtSignal(int, bool, str)
@@ -301,36 +386,9 @@ class EpisodeDownloadThread(QThread):
 
     def _apply_author_collection_subfolders(self):
         try:
-            if self.video_info.get('is_bangumi') or self.video_info.get('is_cheese'):
-                return
-            use_author = self.config.get_app_setting("use_author_folder", False) if self.config else False
-            use_collect = self.config.get_app_setting("use_collection_folder", False) if self.config else False
-            if not use_author and not use_collect:
-                return
-            author = self._clean_segment((self.video_info.get('owner') or {}).get('name') or '')
-            collect = self._clean_segment((self.video_info.get('ugc_season') or {}).get('title') or '')
-            mode = self.config.get_app_setting("collection_folder_mode", "author") if self.config else "author"
-            segments = []
-            if use_collect and collect and mode == 'root':
-                segments.append(collect)
-            else:
-                if use_author and author:
-                    segments.append(author)
-                if use_collect and collect:
-                    segments.append(collect)
-            if not segments:
-                return
-            self.save_path = os.path.join(self.save_path, *segments)
+            self.save_path = apply_media_subfolders(self.save_path, self.video_info, self.config)
         except Exception as e:
             logger.error(f"UP主/合集文件夹处理失败: {e}")
-
-    def _clean_segment(self, s):
-        s = (s or '').strip()
-        if not s:
-            return ''
-        for c in illegal_filename_chars():
-            s = s.replace(c, '_')
-        return s.strip(' .')[:60]
 
     def _get_media_urls_with_retry(self, bvid, ep_info):
         retry_count = 0
@@ -1272,6 +1330,7 @@ class DownloadManager(QObject):
                 "url": url,
                 "title": video_info.get('title', '未知视频'),
                 "save_path": save_path,
+                "save_path_base": download_params.get('save_path_base', ''),
                 "progress": 0,
                 "status": "downloading",
                 "video_info": video_info,
@@ -1368,6 +1427,15 @@ class DownloadManager(QObject):
         else:
             save_path = os.path.normpath(save_path)
 
+        base_save_path = save_path
+        try:
+            save_path = apply_media_subfolders(save_path, video_info, self.config)
+        except Exception as e:
+            logger.warning(f"任务{task_id}：按UP主/合集分文件夹失败，使用原保存目录: {e}")
+            save_path = base_save_path
+        if save_path != base_save_path:
+            logger.info(f"任务{task_id}：按UP主/合集分文件夹：{base_save_path} → {save_path}")
+
         if not hasattr(self, '_validated_save_paths'):
             self._validated_save_paths = set()
         if save_path not in self._validated_save_paths:
@@ -1438,6 +1506,7 @@ class DownloadManager(QObject):
             logger.warning(f"任务{task_id}：磁盘空间检查失败: {e}")
 
         download_params['save_path'] = save_path
+        download_params['save_path_base'] = base_save_path
 
         same_task_exists = False
         current_url = download_params.get('url')

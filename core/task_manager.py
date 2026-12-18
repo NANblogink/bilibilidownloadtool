@@ -89,6 +89,7 @@ class TaskManager:
             "url": task_info.get("url", ""),
             "title": task_info.get("title", ""),
             "save_path": task_info.get("save_path", ""),
+            "save_path_base": task_info.get("save_path_base", ""),
             "progress": task_info.get("progress", 0),
             "status": task_info.get("status", "pending"),  
             "error_message": task_info.get("error_message", ""),
