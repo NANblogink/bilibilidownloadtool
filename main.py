@@ -261,46 +261,52 @@ from utils import get_unique_filename
 from env_checker import check_environment
 
 class SafeQApplication(QApplication):
-    def notify(self, receiver, event):
-        try:
-            return super().notify(receiver, event)
-        except TypeError as e:
-            if 'sipBadCatcherResult' in str(e):
+    # macOS 上不使用 Python 覆写 QApplication.notify：
+    # 启动阶段 SplashScreen 进度条 QProgressBar.setValue() 触发同步重绘时，
+    # 嵌套进入 Python notify 会在 PyQt5-sip 的 convertSubClass 中空指针崩溃
+    # (EXC_BAD_ACCESS / SIGSEGV)。直接走 C++ QApplication::notify 可避免该问题，
+    # Python 侧异常仍由 sys.excepthook 捕获。
+    if not IS_MACOS:
+        def notify(self, receiver, event):
+            try:
+                return super().notify(receiver, event)
+            except TypeError as e:
+                if 'sipBadCatcherResult' in str(e):
+                    try:
+                        receiver_name = ''
+                        event_type = ''
+                        if receiver:
+                            try:
+                                receiver_name = receiver.metaObject().className()
+                            except Exception:
+                                receiver_name = str(type(receiver))
+                        if event:
+                            try:
+                                event_type = str(event.type())
+                            except Exception:
+                                event_type = str(type(event))
+                        print(f"[SafeQApplication] sipBadCatcherResult 抑制: receiver={receiver_name}, event={event_type}")
+                    except Exception:
+                        pass
+                    return True
                 try:
-                    receiver_name = ''
-                    event_type = ''
-                    if receiver:
-                        try:
-                            receiver_name = receiver.metaObject().className()
-                        except Exception:
-                            receiver_name = str(type(receiver))
-                    if event:
-                        try:
-                            event_type = str(event.type())
-                        except Exception:
-                            event_type = str(type(event))
-                    print(f"[SafeQApplication] sipBadCatcherResult 抑制: receiver={receiver_name}, event={event_type}")
+                    logger.debug("SafeQApplication 未处理TypeError: %s", str(e))
                 except Exception:
                     pass
                 return True
-            try:
-                logger.debug("SafeQApplication 未处理TypeError: %s", str(e))
-            except Exception:
-                pass
-            return True
-        except Exception as e:
-            try:
-                logger.error("SafeQApplication 异常: %s", str(e))
-            except Exception:
-                pass
-            try:
-                import sys as _sys
-                _hook = getattr(_sys, 'excepthook', None)
-                if _hook is not None and _hook is not _sys.__excepthook__:
-                    _hook(type(e), e, e.__traceback__)
-            except Exception:
-                pass
-            return True
+            except Exception as e:
+                try:
+                    logger.error("SafeQApplication 异常: %s", str(e))
+                except Exception:
+                    pass
+                try:
+                    import sys as _sys
+                    _hook = getattr(_sys, 'excepthook', None)
+                    if _hook is not None and _hook is not _sys.__excepthook__:
+                        _hook(type(e), e, e.__traceback__)
+                except Exception:
+                    pass
+                return True
 
 def _global_exception_hook(exc_type, exc_value, exc_tb):
     try:
@@ -967,19 +973,22 @@ if __name__ == "__main__":
                 pass
             QTimer.singleShot(100, init_after_ui)
         def ensure_splash_closed():
+            # 使用主线程 QTimer 轮询，避免后台线程直接调用 Qt GUI 对象
             import time
             start_time = time.time()
-            while time.time() - start_time < 180:
-                if window is not None:
-                    break
-                time.sleep(0.1)
-            time.sleep(3)
-            try:
-                QTimer.singleShot(0, splash.hide)
-            except Exception:
-                pass
-        thread = threading.Thread(target=ensure_splash_closed, daemon=True)
-        thread.start()
+            def _poll():
+                elapsed = time.time() - start_time
+                if window is not None and elapsed >= 3:
+                    try:
+                        splash.hide()
+                    except Exception:
+                        pass
+                    return
+                if elapsed >= 180:
+                    return
+                QTimer.singleShot(200, _poll)
+            QTimer.singleShot(200, _poll)
+        ensure_splash_closed()
         def init_after_ui():
             print("=== init_after_ui开始执行 ===")
             import time
