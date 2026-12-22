@@ -127,13 +127,32 @@ def platform_font():
     return "Noto Sans CJK SC", 10
 
 
+def machine_arch():
+    try:
+        import platform as _pf
+        m = (_pf.machine() or '').lower()
+    except Exception:
+        m = ''
+    if m in ('arm64', 'aarch64', 'arm64e'):
+        return 'arm64'
+    if m in ('x86_64', 'amd64', 'x64'):
+        return 'x86_64'
+    return m or 'x86_64'
+
+
 def get_bento4_sdk_dirname():
     if IS_WINDOWS:
         return 'Bento4-SDK-1-6-0-641.x86_64-microsoft-win32'
     elif IS_MACOS:
-        return 'Bento4-SDK-1-6-0-641.x86_64-apple-macosx'
+        return 'Bento4-SDK-1-6-0-641.universal-apple-macosx'
     return 'Bento4-SDK-1-6-0-641'
 
+
+_FFMPEG_DARWIN_BASE = 'https://ffmpeg.martin-riedl.de/redirect/latest/macos/%s/release/%s.zip'
+_MPV_MACOS_URLS = {
+    'arm64': ['https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip'],
+    'x86_64': ['https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-intel.zip'],
+}
 
 CDN_URLS = {
     'ffmpeg': {
@@ -142,12 +161,21 @@ CDN_URLS = {
             'https://ghfast.top/https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip',
             'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
         ],
-        'darwin': ['https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip'],
+        'darwin': [_FFMPEG_DARWIN_BASE % ('arm64' if machine_arch() == 'arm64' else 'amd64', 'ffmpeg')],
         'linux': ['https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz'],
+    },
+    'ffprobe': {
+        'darwin': [_FFMPEG_DARWIN_BASE % ('arm64' if machine_arch() == 'arm64' else 'amd64', 'ffprobe')],
+    },
+    'ffplay': {
+        'darwin': [_FFMPEG_DARWIN_BASE % ('arm64' if machine_arch() == 'arm64' else 'amd64', 'ffplay')],
+    },
+    'mpv': {
+        'darwin': list(_MPV_MACOS_URLS.get(machine_arch(), _MPV_MACOS_URLS['arm64'])),
     },
     'bento4': {
         'win32': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-microsoft-win32.zip'],
-        'darwin': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-apple-macosx.zip'],
+        'darwin': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.universal-apple-macosx.zip'],
         'linux': ['https://www.bok.net/Bento4/binaries/Bento4-SDK-1-6-0-641.x86_64-unknown-linux.zip'],
     }
 }

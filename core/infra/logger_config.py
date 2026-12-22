@@ -12,6 +12,14 @@ from platform_utils import IS_MACOS, IS_WINDOWS, subprocess_no_window_kwargs
 
 def _get_app_dir():
     try:
+        if IS_MACOS and getattr(sys, 'frozen', False):
+            try:
+                from platform_utils import app_data_dir
+                app_dir = app_data_dir()
+                os.makedirs(app_dir, exist_ok=True)
+                return app_dir
+            except Exception:
+                pass
         if getattr(sys, 'frozen', False):
             exe_dir = os.path.dirname(sys.executable)
             try:
@@ -23,8 +31,8 @@ def _get_app_dir():
             except Exception:
                 pass
             try:
-                base = os.environ.get('APPDATA') or os.path.expanduser('~\\AppData\\Roaming')
-                app_dir = os.path.join(base, 'BilibiliDownloadTool')
+                from platform_utils import app_data_dir
+                app_dir = app_data_dir()
                 os.makedirs(app_dir, exist_ok=True)
                 return app_dir
             except Exception:
@@ -92,11 +100,18 @@ def setup_logging():
     for h in existing_handlers:
         root_logger.removeHandler(h)
     
-    console_handler = logging.StreamHandler(sys.stdout)
+    console_stream = sys.stdout
+    if console_stream is None:
+        try:
+            console_stream = open(os.devnull, 'w', encoding='utf-8')
+        except Exception:
+            console_stream = None
+    console_handler = logging.StreamHandler(console_stream)
     console_handler.setLevel(logging.DEBUG)
     console_handler.setFormatter(_ColorFormatter())
     try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        if console_stream is not None and hasattr(console_stream, 'reconfigure'):
+            console_stream.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
     root_logger.addHandler(console_handler)

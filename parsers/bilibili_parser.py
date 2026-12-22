@@ -21,7 +21,7 @@ from wbi_sign import WbiSign
 from api_request import ApiRequest
 from video_parser import VideoParser
 import requests
-from platform_utils import IS_MACOS, IS_WINDOWS, exe, subprocess_no_window_kwargs, subprocess_low_priority_kwargs, hide_file, get_bento4_sdk_dirname, has_non_ascii, to_short_path, get_safe_temp_dir, run_no_window, move_file_no_copy, link_or_copy
+from platform_utils import IS_MACOS, IS_WINDOWS, exe, subprocess_no_window_kwargs, subprocess_low_priority_kwargs, hide_file, get_bento4_sdk_dirname, has_non_ascii, to_short_path, get_safe_temp_dir, run_no_window, move_file_no_copy, link_or_copy, app_data_dir
 
 try:
     from tool_manager import get_tool_manager
@@ -434,7 +434,14 @@ class BilibiliParser:
         self.video_parser = VideoParser()
 
         import sys
-        if getattr(sys, 'frozen', False):
+        if getattr(sys, 'frozen', False) and IS_MACOS:
+            # macOS .app 包内只读，缓存/临时文件放到用户可写目录
+            self.current_dir = app_data_dir()
+            try:
+                os.makedirs(self.current_dir, exist_ok=True)
+            except Exception:
+                pass
+        elif getattr(sys, 'frozen', False):
             self.current_dir = os.path.dirname(sys.executable)
         elif hasattr(sys, '_MEIPASS'):
             self.current_dir = sys._MEIPASS
@@ -456,7 +463,14 @@ class BilibiliParser:
         )
         logger.info(f"临时/缓存目录: {self.safe_temp_dir}")
         
-        if hasattr(sys, '_MEIPASS'):
+        if IS_MACOS and getattr(sys, 'frozen', False):
+            _cookie_dir = app_data_dir()
+            try:
+                os.makedirs(_cookie_dir, exist_ok=True)
+            except Exception:
+                pass
+            self.cookie_path = os.path.join(_cookie_dir, cookie_path)
+        elif hasattr(sys, '_MEIPASS'):
             self.cookie_path = os.path.join(os.getcwd(), cookie_path)
         else:
             self.cookie_path = os.path.join(self.current_dir, cookie_path)

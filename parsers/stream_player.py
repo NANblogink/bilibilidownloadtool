@@ -26,8 +26,9 @@ except Exception as e:
     print(f"[stream_player] WebEngine import failed: {e}", file=sys.stderr)
 
 try:
-    from platform_utils import IS_WINDOWS, exe, subprocess_no_window_kwargs, subprocess_low_priority_kwargs
+    from platform_utils import IS_MACOS, IS_WINDOWS, exe, subprocess_no_window_kwargs, subprocess_low_priority_kwargs
 except ImportError:
+    IS_MACOS = sys.platform == 'darwin'
     IS_WINDOWS = sys.platform == 'win32'
 
     def exe(name):
@@ -53,10 +54,15 @@ except ImportError:
 
 
 def _find_ffmpeg():
-    if getattr(sys, 'frozen', False) or hasattr(sys, '_MEIPASS'):
-        base = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else sys._MEIPASS
-        for d in [os.path.join(base, '_internal', 'ffmpeg'), os.path.join(base, 'ffmpeg'),
-                  os.path.join(base, '_internal', 'ffmpeg', 'bin'), os.path.join(base, 'ffmpeg', 'bin'),
+    bases = []
+    if getattr(sys, '_MEIPASS', None):
+        bases.append(sys._MEIPASS)
+    if getattr(sys, 'frozen', False):
+        bases.append(os.path.dirname(sys.executable))
+    for base in bases:
+        for d in [os.path.join(base, 'ffmpeg', 'bin'), os.path.join(base, 'ffmpeg'),
+                  os.path.join(base, '_internal', 'ffmpeg', 'bin'),
+                  os.path.join(base, '_internal', 'ffmpeg'),
                   os.path.join(base, '_internal')]:
             p = os.path.join(d, exe('ffmpeg'))
             if os.path.exists(p): return p
@@ -811,20 +817,31 @@ class StreamPlayerDialog(QDialog):
         return self._current_url
 
     def _find_mpv(self):
+        import shutil
+        if IS_MACOS:
+            mpv_rels = [os.path.join('mpv', 'mpv'),
+                        os.path.join('mpv', 'mpv.app', 'Contents', 'MacOS', 'mpv')]
+        else:
+            mpv_rels = [os.path.join('mpv', exe('mpv'))]
         root_dir = _pathsetup.project_root()
-        for d in [os.path.join(root_dir, 'mpv'),
-                  os.path.join(root_dir, 'ffmpeg')]:
-            p = os.path.join(d, exe('mpv'))
-            if os.path.exists(p): return p
+        dirs = [root_dir,
+                os.path.join(root_dir, 'mpv'),
+                os.path.join(root_dir, 'ffmpeg')]
+        if getattr(sys, '_MEIPASS', None):
+            bases = [sys._MEIPASS]
+        else:
+            bases = []
         if getattr(sys, 'frozen', False):
             base = os.path.dirname(sys.executable)
-            for d in [base,
-                      os.path.join(base, '_internal'),
-                      os.path.join(base, 'mpv'),
-                      os.path.join(base, '_internal', 'mpv')]:
-                p = os.path.join(d, exe('mpv'))
+            bases += [base, os.path.join(base, '_internal')]
+        for base in bases:
+            dirs += [os.path.join(base, 'mpv'), base]
+        for d in dirs:
+            for rel in mpv_rels:
+                p = os.path.join(d, rel)
                 if os.path.exists(p): return p
-        import shutil
+            p2 = os.path.join(d, exe('mpv'))
+            if os.path.exists(p2): return p2
         return shutil.which('mpv') or shutil.which(exe('mpv'))
 
     def _play_mpv(self, url, mpv_exe, retry_count=0):
@@ -850,12 +867,16 @@ class StreamPlayerDialog(QDialog):
                 pass
         self._lua_script_path = self._create_stream_info_script()
 
-        cmd = [
-            mpv_exe,
-            f'--wid={wid}',
-            '--force-window=yes',
-            '--no-border', '--no-config',
-            '--keepaspect-window=no',
+        cmd = [mpv_exe]
+        if IS_MACOS:
+            # macOS 的 mpv 不支持 --wid 嵌入外部窗口，改为独立窗口播放
+            cmd += ['--force-window=yes', '--no-config']
+        else:
+            cmd += [f'--wid={wid}',
+                    '--force-window=yes',
+                    '--no-border', '--no-config',
+                    '--keepaspect-window=no']
+        cmd += [
             '--loop=no',
             '--volume=50',
             '--ytdl=no',

@@ -4,6 +4,8 @@ import sys
 
 import _pathsetup
 
+IS_MACOS = sys.platform == 'darwin'
+
 
 def default_run_as_admin():
     try:
@@ -33,6 +35,8 @@ def set_default_run_as_admin(enabled):
 
 def _default_download_dir():
     try:
+        if sys.platform == 'darwin':
+            return os.path.join(os.path.expanduser("~"), "Downloads", "B站下载")
         if getattr(sys, 'frozen', False):
             base = os.path.dirname(os.path.abspath(sys.executable))
         else:
@@ -44,6 +48,15 @@ def _default_download_dir():
 
 def _get_app_dir():
     try:
+        if IS_MACOS and getattr(sys, 'frozen', False):
+            # macOS .app 包内不应写入配置，统一放到 ~/Library/Application Support
+            try:
+                from platform_utils import app_data_dir
+                app_dir = app_data_dir()
+                os.makedirs(app_dir, exist_ok=True)
+                return app_dir
+            except Exception:
+                pass
         if getattr(sys, 'frozen', False):
             exe_dir = os.path.dirname(sys.executable)
             try:
@@ -55,8 +68,8 @@ def _get_app_dir():
             except Exception:
                 pass
             try:
-                base = os.environ.get('APPDATA') or os.path.expanduser('~\\AppData\\Roaming')
-                app_dir = os.path.join(base, 'BilibiliDownloadTool')
+                from platform_utils import app_data_dir
+                app_dir = app_data_dir()
                 os.makedirs(app_dir, exist_ok=True)
                 return app_dir
             except Exception:

@@ -1,8 +1,11 @@
-PyQt5==5.15.9
-PyQt5-Qt5==5.15.2
+PyQt5==5.15.9; sys_platform != "darwin"
+PyQt5==5.15.11; sys_platform == "darwin"
+PyQt5-Qt5==5.15.2; sys_platform != "darwin"
+PyQt5-Qt5>=5.15.15,<5.16; sys_platform == "darwin"
 PyQt5-sip==12.18.0
 PyQtWebEngine==5.15.7
-PyQtWebEngine-Qt5==5.15.2
+PyQtWebEngine-Qt5==5.15.2; sys_platform != "darwin"
+PyQtWebEngine-Qt5>=5.15.15,<5.16; sys_platform == "darwin"
 Pillow==12.3.0
 pycryptodome==3.17
 requests==2.31.0
