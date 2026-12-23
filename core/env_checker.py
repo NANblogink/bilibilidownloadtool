@@ -34,6 +34,9 @@ def check_ffmpeg():
         exe_dir = os.path.dirname(sys.executable)
         parent_dir = os.path.dirname(exe_dir)
         internal_dir = os.path.join(exe_dir, '_internal')
+        meipass_dir = getattr(sys, '_MEIPASS', None)
+        if meipass_dir:
+            ffmpeg_candidates.append(os.path.join(meipass_dir, 'ffmpeg', 'bin', exe('ffmpeg')))
         ffmpeg_candidates.append(os.path.join(internal_dir, 'ffmpeg', 'bin', exe('ffmpeg')))
         ffmpeg_candidates.append(os.path.join(parent_dir, 'ffmpeg', 'bin', exe('ffmpeg')))
         ffmpeg_candidates.append(os.path.join(exe_dir, 'ffmpeg', 'bin', exe('ffmpeg')))
@@ -69,6 +72,9 @@ def fix_ffmpeg():
         exe_dir = os.path.dirname(sys.executable)
         parent_dir = os.path.dirname(exe_dir)
         internal_dir = os.path.join(exe_dir, '_internal')
+        meipass_dir = getattr(sys, '_MEIPASS', None)
+        if meipass_dir:
+            ffmpeg_candidates.append(os.path.join(meipass_dir, 'ffmpeg', 'bin'))
         ffmpeg_candidates.append(os.path.join(internal_dir, 'ffmpeg', 'bin'))
         ffmpeg_candidates.append(os.path.join(parent_dir, 'ffmpeg', 'bin'))
         ffmpeg_candidates.append(os.path.join(exe_dir, 'ffmpeg', 'bin'))
@@ -159,7 +165,13 @@ def check_network():
 
 def check_write_permission():
     try:
-        test_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'test_write.txt')
+        if getattr(sys, 'frozen', False):
+            from platform_utils import app_data_dir
+            base_dir = app_data_dir()
+            os.makedirs(base_dir, exist_ok=True)
+        else:
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+        test_file = os.path.join(base_dir, 'test_write.txt')
         with open(test_file, 'w') as f:
             f.write('test')
         os.remove(test_file)

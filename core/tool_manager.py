@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import shutil
+import tarfile
 import logging
 import subprocess
 import requests
@@ -216,14 +217,89 @@ def install_tools_from_local_archive(archive_path, dest_dir, progress_callback=N
     results['bento4_installed'] = os.path.isfile(
         os.path.join(dest_dir, 'bento4', 'bin', exe('mp4decrypt')))
     if not IS_WINDOWS:
-        for rel in ('ffmpeg/bin/' + exe('ffmpeg'), 'ffmpeg/bin/' + exe('ffprobe'),
-                    'bento4/bin/' + exe('mp4decrypt')):
+        _chmod_paths = ['ffmpeg/bin/' + exe('ffmpeg'), 'ffmpeg/bin/' + exe('ffprobe'),
+                        'ffmpeg/bin/' + exe('ffplay'),
+                        'bento4/bin/' + exe('mp4decrypt')]
+        if IS_MACOS:
+            _chmod_paths.append('mpv/mpv')
+            _chmod_paths.append('mpv/mpv.app/Contents/MacOS/mpv')
+        for rel in _chmod_paths:
             try:
                 os.chmod(os.path.join(dest_dir, rel), 0o755)
             except Exception:
                 pass
     update(95, "内置工具安装完成" if results['ffmpeg_installed'] else "内置工具包内未找到 ffmpeg")
     return results
+
+
+def install_mpv_from_cdn(dest_dir, temp_dir=None, progress_callback=None):
+    """macOS: 从官方 GitHub Release 下载 mpv (zip -> mpv.tar.gz -> mpv.app)。"""
+    if not IS_MACOS:
+        return False
+    urls = get_cdn_urls('mpv')
+    if not urls:
+        return False
+    own_tmp = temp_dir is None
+    if own_tmp:
+        temp_dir = os.path.join(dest_dir, '_temp_mpv')
+    try:
+        os.makedirs(temp_dir, exist_ok=True)
+        archive = os.path.join(temp_dir, 'mpv-download.zip')
+        ok, err = _download_from_sources(
+            urls, archive,
+            (lambda p, m: progress_callback(int(96 + p * 0.03), f"下载 mpv: {m}")) if progress_callback else None)
+        if not ok:
+            logger.warning(f"mpv 下载失败: {err}")
+            return False
+        extract_dir = os.path.join(temp_dir, 'mpv_extract')
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        ok, err = _extract_archive(archive, extract_dir)
+        if not ok:
+            logger.warning(f"mpv 解压失败: {err}")
+            return False
+        app_src = None
+        for root, dirs, files in os.walk(extract_dir):
+            if os.path.basename(root) == 'mpv.app' and 'Contents' in dirs:
+                app_src = root
+                break
+            for f in files:
+                if f.endswith('.tar.gz') and 'mpv' in f.lower():
+                    sub = os.path.join(root, '_inner')
+                    os.makedirs(sub, exist_ok=True)
+                    with tarfile.open(os.path.join(root, f), 'r:gz') as tf:
+                        tf.extractall(sub)
+                    for r2, d2, _f2 in os.walk(sub):
+                        if os.path.basename(r2) == 'mpv.app' and 'Contents' in d2:
+                            app_src = r2
+                            break
+                if app_src:
+                    break
+            if app_src:
+                break
+        if not app_src:
+            logger.warning("mpv 压缩包内未找到 mpv.app")
+            return False
+        mpv_dir = os.path.join(dest_dir, 'mpv')
+        shutil.rmtree(mpv_dir, ignore_errors=True)
+        os.makedirs(mpv_dir, exist_ok=True)
+        src_macos = os.path.join(app_src, 'Contents', 'MacOS')
+        shutil.copy2(os.path.join(src_macos, 'mpv'), os.path.join(mpv_dir, 'mpv'))
+        src_lib = os.path.join(src_macos, 'lib')
+        if os.path.isdir(src_lib):
+            shutil.copytree(src_lib, os.path.join(mpv_dir, 'lib'), symlinks=True)
+        try:
+            os.chmod(os.path.join(mpv_dir, 'mpv'), 0o755)
+        except Exception:
+            pass
+        if progress_callback:
+            progress_callback(100, "mpv 安装完成")
+        return True
+    except Exception as e:
+        logger.warning(f"mpv 安装失败: {e}")
+        return False
+    finally:
+        if own_tmp:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progress_callback=None):
@@ -281,6 +357,34 @@ def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progres
                                 pass
                     update(75, "FFmpeg 安装完成")
                     results['ffmpeg_installed'] = True
+                    if IS_MACOS:
+                        for _comp in ('ffprobe', 'ffplay'):
+                            _comp_name = exe(_comp)
+                            if os.path.isfile(os.path.join(ffmpeg_dir, _comp_name)):
+                                continue
+                            _comp_urls = get_cdn_urls(_comp)
+                            if not _comp_urls:
+                                continue
+                            _comp_archive = os.path.join(temp_dir, _comp + '.zip')
+                            _cok, _cerr = _download_from_sources(_comp_urls, _comp_archive)
+                            if not _cok:
+                                logger.warning(f"{_comp} 下载失败: {_cerr}")
+                                continue
+                            _comp_extract = os.path.join(temp_dir, _comp + '_extract')
+                            _extract_archive(_comp_archive, _comp_extract)
+                            _comp_src = None
+                            for _root, _dirs, _files in os.walk(_comp_extract):
+                                if _comp_name in _files:
+                                    _comp_src = os.path.join(_root, _comp_name)
+                                    break
+                            if _comp_src:
+                                _comp_dst = os.path.join(ffmpeg_dir, _comp_name)
+                                _copy_if_needed(_comp_src, _comp_dst)
+                                try:
+                                    os.chmod(_comp_dst, 0o755)
+                                except Exception:
+                                    pass
+                                update(75, f"{_comp} 安装完成")
                 else:
                     update(75, f"FFmpeg 压缩包内未找到 {ffmpeg_name}")
             else:
@@ -328,6 +432,9 @@ def install_tools_from_cdn(dest_dir, need_ffmpeg=True, need_bento4=True, progres
                     update(96, f"Bento4 压缩包内未找到 {mp4decrypt_name}")
             else:
                 update(96, f"Bento4 下载失败: {err}")
+
+        if IS_MACOS and results.get('ffmpeg_installed'):
+            results['mpv_installed'] = install_mpv_from_cdn(dest_dir, temp_dir, progress_callback)
     finally:
         try:
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -344,7 +451,13 @@ class ToolManager:
             self.install_dir = os.path.dirname(sys.executable)
             _parent_dir = os.path.dirname(self.install_dir)
             _internal_dir = os.path.join(self.install_dir, '_internal')
-            if os.path.isdir(_internal_dir):
+            _meipass_dir = getattr(sys, '_MEIPASS', None)
+            if _meipass_dir and (os.path.isdir(os.path.join(_meipass_dir, 'ffmpeg'))
+                                 or os.path.isdir(os.path.join(_meipass_dir, 'bento4'))):
+                # macOS .app 的 Contents/Frameworks 或 PyInstaller 6 的 sys._MEIPASS
+                self.install_dir = _meipass_dir
+                logger.info(f"检测到 PyInstaller 资源目录，工具/运行文件均在此: {self.install_dir}")
+            elif os.path.isdir(_internal_dir):
                 self.install_dir = _internal_dir
                 logger.info(f"检测到 PyInstaller _internal 目录，工具/运行文件均在此: {self.install_dir}")
             elif os.path.isdir(os.path.join(_parent_dir, 'ffmpeg')) and os.path.isdir(os.path.join(_parent_dir, 'bento4')):
@@ -380,7 +493,7 @@ class ToolManager:
 
         self.project_root = os.path.dirname(os.path.abspath(__file__))
         if getattr(sys, 'frozen', False):
-            self.project_root = os.path.dirname(sys.executable)
+            self.project_root = self.install_dir if IS_MACOS else os.path.dirname(sys.executable)
 
         if IS_MACOS:
             self._check_mac_system_tools()

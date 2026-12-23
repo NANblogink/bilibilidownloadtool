@@ -55,6 +55,14 @@ def get_runtime_search_dirs():
 
 def get_writable_app_dir():
     if getattr(sys, "frozen", False):
+        if sys.platform == "darwin":
+            try:
+                from platform_utils import app_data_dir
+                d = app_data_dir()
+                os.makedirs(d, exist_ok=True)
+                return d
+            except Exception:
+                pass
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

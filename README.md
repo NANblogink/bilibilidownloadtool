@@ -339,6 +339,36 @@ python main.py
 
 首次启动会从 `tools.tar.xz` 解压 ffmpeg、mpv、bento4 到仓库根目录，约需数秒；之后直接启动。
 
+### macOS 运行与打包
+
+macOS 使用独立的运行组件目录（`ffmpeg/`、`mpv/`、`bento4/` 的 macOS 版本），不再复用 Windows 的 `tools.tar.xz`。
+
+- **运行组件**：将 `tools-macos-arm64.tar.xz`（Apple 芯片；Intel 对应 `tools-macos-x86_64.tar.xz`）放到仓库根目录，首次启动会自动解压。没有该压缩包时，也可在程序首次启动后按提示从 CDN 下载（ffmpeg / ffprobe / ffplay、Bento4、mpv）。
+- **安装依赖**：直接 `pip install -r requirements.txt`，已按平台区分 PyQt5 / Qt5 的版本号。
+- **从源码运行**：
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # macOS
+
+pip install -r requirements.txt
+python main.py
+```
+
+- **打包 `.app`（同时生成 zip 与 dmg）**：
+
+```bash
+./scripts/build_macos.sh
+```
+
+脚本使用 `packaging/macos/BilibiliDownloader.spec` 生成 `dist/BilibiliDownloader.app`，完成 ad-hoc 签名并输出 `BilibiliDownloader-<版本>-macOS-<架构>.zip/.dmg`；可用 `BILI_TOOLS_DIR`、`BILI_ICON`、`PYTHON_BIN` 分别覆盖工具目录、图标与 Python 解释器。
+
+说明：
+
+- macOS 的 mpv 不支持 `--wid` 嵌入外部窗口，内置播放会改用独立的 mpv 窗口；找不到 mpv 时回退到 ffplay。
+- 配置文件、日志、Cookie、缓存与自定义图标统一存放在 `~/Library/Application Support/BilibiliDownloadTool/`，默认下载目录为 `~/Downloads/B站下载/`。
+- 构建产物为 ad-hoc 签名、未做 Apple 公证；分发给其他 Mac 时首次打开需在“系统设置 → 隐私与安全性”中放行，或执行 `xattr -dr com.apple.quarantine /Applications/BilibiliDownloader.app`。
+
 ## 常见问题
 
 <details>
