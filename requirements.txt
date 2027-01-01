@@ -14,5 +14,6 @@ browser-cookie3==0.20.1
 psutil==7.2.2
 qrcode==8.2
 rsa==4.9.1
-winsdk==1.0.0b10; sys_platform == "win32"
+# winsdk 仅用于 Windows Toast 通知；1.0.0b10 没有 Python 3.13 预编译包，缺失时代码会自动降级
+winsdk==1.0.0b10; sys_platform == "win32" and python_version < "3.13"
 pywin32==312; sys_platform == "win32"

@@ -11,10 +11,9 @@ import asyncio
 import hashlib
 import hmac
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout, as_completed
 from Crypto.Cipher import AES
 from Crypto.PublicKey import RSA
-import logging
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Hash import SHA1
 from wbi_sign import WbiSign
@@ -427,6 +426,8 @@ class BilibiliParser:
         self.csrf_token = ""
         self.session = self._create_browser_session()
         self.user_info = None
+        self._api_cache = {}
+        self._api_cache_lock = threading.Lock()
         self.hevc_supported = False
         
         self.wbi_sign = WbiSign()
@@ -480,6 +481,7 @@ class BilibiliParser:
         else:
             self._setup_old_paths()
 
+        self._wbi_lock = threading.Lock()
         self._session_ready = threading.Event()
         self._init_session_lightweight()
         threading.Thread(target=self._init_session_network, daemon=True).start()
@@ -508,7 +510,9 @@ class BilibiliParser:
         self.load_browser_env()
 
         self._load_cached_wbi_keys()
-        threading.Thread(target=self._update_wbi_keys, daemon=True).start()
+        if not getattr(self, "_wbi_updater_started", False):
+            self._wbi_updater_started = True
+            threading.Thread(target=self._update_wbi_keys, daemon=True).start()
         
         if 'bili_ticket' not in self.cookies:
             def _gen_ticket():
@@ -571,29 +575,15 @@ class BilibiliParser:
             try:
                 _img_key, _ = self.wbi_sign.get_wbi_keys()
                 if not _img_key or _img_key == 'img_key':
-                    logger.info("WBI密钥为无效默认值，正在同步获取...")
+                    logger.debug("初始化阶段获取 WBI 密钥...")
                     if self._get_wbi_keys():
-                        self._save_wbi_keys()
-                        logger.info("WBI密钥同步获取成功")
+                        logger.debug("WBI 密钥初始化完成")
             except Exception as e:
                 logger.warning(f"同步获取WBI密钥失败: {e}")
         finally:
+            # 启动时由主窗口统一读取登录状态，避免后台初始化再发一次请求。
             self._session_ready.set()
-            if self.cookies:
-                def verify_cookie_in_thread():
-                    try:
-                        success, msg = self.verify_cookie()
-                        if not success:
-                            logger.warning(f"Cookie有效性检查：{msg}")
-                        else:
-                            logger.debug(f"Cookie有效性检查：{msg}")
-                    except Exception as e:
-                        logger.error(f"Cookie有效性检查失败：{str(e)}")
-                
-                thread = threading.Thread(target=verify_cookie_in_thread)
-                thread.daemon = True
-                thread.start()
-    
+
     def _setup_old_paths(self):
         import sys
         if hasattr(sys, '_MEIPASS'):
@@ -683,34 +673,44 @@ class BilibiliParser:
         self._init_session_network()
     
     def _get_wbi_keys(self):
+        lock = getattr(self, "_wbi_lock", None)
+        if lock is not None:
+            lock.acquire()
         try:
             url = "https://api.bilibili.com/x/web-interface/nav"
-            success, data = self._api_request(url, timeout=10, use_wbi=False)
-            if not success:
-                logger.warning(f"获取 Wbi 密钥失败：{data['error']}，使用缓存密钥")
+            # /nav can return data.wbi_img even when code is -101.
+            resp = self.session.get(url, timeout=10, proxies={})
+            if resp.status_code != 200:
+                logger.warning(f"获取 WBI 密钥失败：HTTP {resp.status_code}，使用缓存密钥")
                 img_key, sub_key = self.wbi_sign.get_wbi_keys()
-                return img_key and sub_key
-            
-            wbi_data = data.get('data', {}).get('wbi_img', {})
+                return bool(img_key and sub_key and img_key != 'img_key')
+            data = resp.json() if resp.text else {}
+            wbi_data = (data.get('data') or {}).get('wbi_img') or {}
             img_url = wbi_data.get('img_url', '')
             sub_url = wbi_data.get('sub_url', '')
-            
+
             if not img_url or not sub_url:
-                logger.warning("获取 Wbi 密钥失败：未找到密钥信息，使用缓存密钥")
+                api_code = data.get('code')
+                if api_code == -101:
+                    logger.info("未登录状态且 nav 未返回 WBI 密钥，将使用缓存或后续票据密钥")
+                else:
+                    logger.warning(f"获取 WBI 密钥失败（code={api_code}），使用缓存密钥")
                 img_key, sub_key = self.wbi_sign.get_wbi_keys()
-                return img_key and sub_key
-            
-            
+                return bool(img_key and sub_key and img_key != 'img_key')
+
             img_key = img_url.split('/')[-1].split('.')[0]
             sub_key = sub_url.split('/')[-1].split('.')[0]
             self.wbi_sign.set_wbi_keys(img_key, sub_key)
-            logger.debug(f"获取 Wbi 密钥成功：img_key={img_key}, sub_key={sub_key}")
+            logger.debug("获取 WBI 密钥成功（已脱敏，长度=%d/%d）", len(img_key), len(sub_key))
             self._save_wbi_keys()
             return True
         except Exception as e:
-            logger.error(f"获取 Wbi 密钥失败：{str(e)}，使用缓存密钥")
+            logger.warning(f"获取 WBI 密钥异常：{str(e)}，使用缓存密钥")
             img_key, sub_key = self.wbi_sign.get_wbi_keys()
-            return img_key and sub_key
+            return bool(img_key and sub_key and img_key != 'img_key')
+        finally:
+            if lock is not None:
+                lock.release()
     
     def _load_cached_wbi_keys(self):
         try:
@@ -722,7 +722,7 @@ class BilibiliParser:
                 sub_key = cache_data.get('wbi_sub_key', '')
                 if img_key and sub_key and img_key != 'img_key' and sub_key != 'sub_key':
                     self.wbi_sign.set_wbi_keys(img_key, sub_key)
-                    logger.debug(f"从缓存加载Wbi密钥成功：img_key={img_key[:8]}..., sub_key={sub_key[:8]}...")
+                    logger.debug("从缓存加载 WBI 密钥成功（已脱敏）")
                 else:
                     logger.warning(f"缓存中的WBI密钥为无效默认值，将重新获取")
         except Exception as e:
@@ -758,16 +758,14 @@ class BilibiliParser:
                     or _img_key == 'img_key'
                 )
                 if need_update:
-                    if self._get_wbi_keys():
-                        self._save_wbi_keys()
+                    self._get_wbi_keys()
             except Exception as e:
                 logger.error(f"更新Wbi密钥失败：{str(e)}")
-        
-        threading.Thread(target=update_once, daemon=True).start()
-        
+
+        # Avoid racing _init_session_network on cold start; periodic refresh runs hourly
         while True:
             time.sleep(3600)
-            threading.Thread(target=update_once, daemon=True).start()  
+            update_once()
     
     def _generate_wbi_sign(self, params, with_dm_params=True):
         return self.wbi_sign._generate_wbi_sign(params, with_dm_params=with_dm_params)
@@ -813,7 +811,7 @@ class BilibiliParser:
                             sub_key = sub_url.rsplit('/', 1)[-1].split('.')[0]
                             if hasattr(self, 'wbi_sign') and self.wbi_sign:
                                 self.wbi_sign.set_wbi_keys(img_key, sub_key)
-                                logger.debug(f"从bili_ticket响应更新WBI密钥: img={img_key[:8]}..., sub={sub_key[:8]}...")
+                                logger.debug("从bili_ticket响应更新WBI密钥（已脱敏）")
                     return ticket
             
             logger.error(f"生成 bili_ticket 失败：{data.get('code')}: {data.get('message', '未知错误')}")
@@ -1031,30 +1029,10 @@ class BilibiliParser:
         if not ok:
             logger.warning("登录 cookie 保存失败，登录态可能无法持久化")
 
-        try:
-            self._wait_session_ready(timeout=10)
-        except Exception:
-            pass
-
-        user_info = {}
-        for attempt in range(3):
-            try:
-                user_info = self.get_user_info(force_refresh=True) or {}
-            except Exception as e:
-                logger.warning(f"登录后获取用户信息异常（第{attempt + 1}次）：{e}")
-                user_info = {}
-            if user_info.get('success'):
-                break
-            time.sleep(0.6 + attempt * 0.4)
-
-        logger.info(
-            "登录收尾：save_cookies=%s, isLogin=%s, uname=%s, cookies=%s",
-            ok, user_info.get('success'), user_info.get('uname', ''),
-            list(cookies.keys()) if isinstance(cookies, dict) else type(cookies).__name__,
-        )
-        if not user_info.get('success'):
-            logger.warning(f"登录后仍显示未登录：{user_info.get('msg', '')}")
-        return user_info
+        # Cookie 已经写入当前会话，账号查询无需等待其他服务初始化。
+        if not ok:
+            return {"success": False, "msg": "未能保存登录凭据"}
+        return self.get_user_info(force_refresh=True)
 
     def save_cookies(self, cookies):
         try:
@@ -1084,17 +1062,34 @@ class BilibiliParser:
 
             self.cookies = cookies
             self._apply_cookies_to_session(cookies, clear_first=True)
+            self._download_session = None
             self.csrf_token = cookies.get('bili_jct', '')
             if self.csrf_token:
                 self.session.headers.update({'X-CSRF-Token': self.csrf_token})
 
             self.user_info = None
+            self._profile_failure = None
             with self._api_cache_lock:
                 self._api_cache.clear()
             return True
         except Exception as e:
             print(f"Cookie保存失败：{str(e)}")
             return False
+
+    def logout(self):
+        self.cookies = {}
+        self.session.cookies.clear()
+        self._download_session = None
+        self.csrf_token = ""
+        self.user_info = None
+        self._profile_failure = None
+        for name in ("Cookie", "X-CSRF-Token", "Authorization"):
+            self.session.headers.pop(name, None)
+        with self._api_cache_lock:
+            self._api_cache.clear()
+        for path in (self.cookie_path, self._browser_env_path()):
+            if os.path.isfile(path):
+                os.remove(path)
 
     def _browser_env_path(self):
         return os.path.join(os.path.dirname(self.cookie_path), "browser_env.json")
@@ -1210,13 +1205,14 @@ class BilibiliParser:
                     cookie_dict[key.strip()] = value.strip()
         return cookie_dict
 
-    _api_cache = {}
     _cache_expiry = 300
     _cache_max_size = 100
-    _api_cache_lock = threading.Lock()
     
-    def _api_request(self, url, timeout=None, max_retries=None, use_wbi=False, params=None, use_cache=True, extra_headers=None, with_dm_params=True):
+    def _api_request(self, url, timeout=None, max_retries=None, use_wbi=False, params=None, use_cache=True, extra_headers=None, with_dm_params=True, quick=False):
         try:
+            if quick:
+                # 账号展示是可选数据，不让后台刷新等待重试、重定向或交互验证。
+                timeout, max_retries = (2, 3), 1
             if timeout is None:
                 timeout = self.config.get_app_setting("network_timeout", 15) if self.config else 15
                 try:
@@ -1255,9 +1251,14 @@ class BilibiliParser:
                 'Sec-Ch-Ua-Platform': '"Windows"',
             }
 
+            max_retries = max(1, max_retries)
+            original_url = url
+            params = dict(params or {})
+            max_retries = max(1, max_retries)
             for retry in range(max_retries):
                 try:
-                    if params:
+                    url = original_url
+                    if params or use_wbi:
                         import urllib.parse
                         url_parts = list(urllib.parse.urlparse(url))
                         query = dict(urllib.parse.parse_qsl(url_parts[4]))
@@ -1292,13 +1293,15 @@ class BilibiliParser:
                     if extra_headers:
                         self.session.headers.update(extra_headers)
 
-                    resp = self.session.get(url, timeout=timeout, proxies={}, allow_redirects=True, stream=False)
+                    resp = self.session.get(url, timeout=timeout, proxies={}, allow_redirects=not quick, stream=False)
 
                     if resp.cookies:
                         self.session.cookies.update(resp.cookies)
 
                     if resp.status_code != 200:
                         logger.debug(f"API请求失败，状态码: {resp.status_code}, URL: {url}")
+                        if quick:
+                            return False, {"error": f"账号服务暂不可用（HTTP {resp.status_code}）"}
                         if resp.status_code == 412:
                             logger.warning("触发412风控（请求频率过高），等待后重试")
                             time.sleep(5 + retry * 5)
@@ -1323,6 +1326,8 @@ class BilibiliParser:
                     try:
                         data = json.loads(content)
                         
+                        if not isinstance(data, dict):
+                            return False, {"error": "API响应格式错误"}
                         code = data.get('code', 0)
                         if code != 0:
                             if code in ERROR_CODES:
@@ -1330,6 +1335,8 @@ class BilibiliParser:
                             else:
                                 error_message = data.get('message', '未知错误')
                             
+                            if quick:
+                                return False, {"code": code, "error": error_message}
                             if code == -403 or code == 403:
                                 if not self.cookies or 'SESSDATA' not in self.cookies:
                                     return False, {"error": "访问权限不足，请先登录"}
@@ -1341,7 +1348,7 @@ class BilibiliParser:
                             
                             elif code == -352:
                                 logger.warning(f"风控校验失败(-352)：{error_message}，尝试自动处理")
-                                v_voucher = data.get('data', {}).get('v_voucher', '')
+                                v_voucher = (data.get('data') or {}).get('v_voucher', '')
                                 if not v_voucher:
                                     v_voucher = resp.headers.get('x-bili-gaia-vvoucher', '')
                                 if v_voucher:
@@ -1376,9 +1383,10 @@ class BilibiliParser:
                                     continue
                                 return False, {"error": "请求频率限制，请稍后再试"}
 
-                            return False, {"error": f"API返回错误：{error_message}（code={code}）"}
+                            return False, {"code": code, "error": f"API返回错误：{error_message}（code={code}）"}
                         
-                        self._cache_api_response(cache_key, data)
+                        if use_cache:
+                            self._cache_api_response(cache_key, data)
                         return True, data
                     except JSONDecodeError as e:
                         logger.debug(f"JSON解析错误: {str(e)}")
@@ -1481,34 +1489,11 @@ class BilibiliParser:
         if missing:
             return False, f"缺少关键Cookie：{','.join(missing)}（登录必需）"
 
-        api_url = self.config.get_api_url("login_status_api")
-        if not api_url:
-            return False, "配置错误：未找到用户信息API地址"
-
-        _max_retry = self.config.get_app_setting("max_retry", 3) if self.config else 3
-        try:
-            _max_retry = int(_max_retry)
-        except (ValueError, TypeError):
-            _max_retry = 3
-        success, result = self._api_request(api_url, timeout=10, max_retries=_max_retry, use_cache=False)
-        if not success:
-            return False, f"API请求失败：{result['error']}"
-
-        code = result.get('code', -1)
-        if code != 0:
-            msg = result.get('message', '未知错误')
-            return False, f"API返回错误：{msg}（code={code}）"
-
-        data = result.get('data', {})
-        is_login = data.get('isLogin', False)
-        if not is_login:
-            return False, "Cookie失效或未登录"
-
-        uname = data.get('uname', '未知用户')
-        mid = data.get('mid', '未知ID')
-        vip_status = data.get('vipStatus', 0)
-        vip_text = "会员" if vip_status == 1 else "普通用户"
-        return True, f"登录成功！用户：{uname}（ID：{mid}）| {vip_text}"
+        info = self.get_user_info(force_refresh=True)
+        if not info.get("success"):
+            return False, info.get("msg", "暂时无法确认登录状态")
+        vip_text = "会员" if info.get("is_vip") else "普通用户"
+        return True, f"登录成功！用户：{info['uname']}（ID：{info['mid']}）| {vip_text}"
 
     def get_qrcode(self):
         try:
@@ -1559,7 +1544,13 @@ class BilibiliParser:
             
             try:
                 data = json.loads(content)
-                logger.info(f"解析后的JSON数据：{data}")
+                _qr_d = data.get('data') if isinstance(data, dict) else {}
+                logger.info(
+                    "获取二维码响应：code=%s, has_url=%s, has_key=%s",
+                    data.get('code') if isinstance(data, dict) else None,
+                    bool(isinstance(_qr_d, dict) and _qr_d.get('url')),
+                    bool(isinstance(_qr_d, dict) and _qr_d.get('qrcode_key')),
+                )
             except JSONDecodeError as e:
                 content = content.strip()
                 if content.startswith('!'):
@@ -1568,7 +1559,13 @@ class BilibiliParser:
                         content = content[start_index:]
                 try:
                     data = json.loads(content)
-                    logger.info(f"清理后解析的JSON数据：{data}")
+                    _qr_d = data.get('data') if isinstance(data, dict) else {}
+                    logger.info(
+                        "清理后获取二维码响应：code=%s, has_url=%s, has_key=%s",
+                        data.get('code') if isinstance(data, dict) else None,
+                        bool(isinstance(_qr_d, dict) and _qr_d.get('url')),
+                        bool(isinstance(_qr_d, dict) and _qr_d.get('qrcode_key')),
+                    )
                 except JSONDecodeError as e:
                     raise Exception(f"获取二维码失败：JSON解析错误：{str(e)}")
             
@@ -1713,11 +1710,17 @@ class BilibiliParser:
             message = data.get('message', '')
             login_data = data.get('data', {})
             
-            logger.debug(f"Login poll response: code={code}, message={message}, data={login_data}")
+            logger.debug(
+                "Login poll response: code=%s, login_code=%s, message=%s, has_url=%s",
+                code,
+                login_data.get('code') if isinstance(login_data, dict) else None,
+                message,
+                bool(isinstance(login_data, dict) and login_data.get('url')),
+            )
             
             if "风险" in message or "验证" in message:
                 risk_url = login_data.get('url', '')
-                logger.debug(f"Risk detected: message={message}, url={risk_url}")
+                logger.debug("Risk detected in QR poll: message=%s, has_url=%s", message, bool(risk_url))
                 return {
                     "success": False,
                     "status": message,
@@ -1789,11 +1792,17 @@ class BilibiliParser:
                 message = data.get('message', '')
                 login_data = data.get('data', {})
                 
-                logger.debug(f"Login poll response (no brotli): code={code}, message={message}, data={login_data}")
+                logger.debug(
+                    "Login poll response (no brotli): code=%s, login_code=%s, message=%s, has_url=%s",
+                    code,
+                    login_data.get('code') if isinstance(login_data, dict) else None,
+                    message,
+                    bool(isinstance(login_data, dict) and login_data.get('url')),
+                )
                 
                 if "风险" in message or "验证" in message:
                     risk_url = login_data.get('url', '')
-                    logger.debug(f"Risk detected (no brotli): message={message}, url={risk_url}")
+                    logger.debug("Risk detected (no brotli): message=%s, has_url=%s", message, bool(risk_url))
                     return {
                         "success": False,
                         "status": message,
@@ -1841,28 +1850,69 @@ class BilibiliParser:
             }
 
     def get_user_info(self, force_refresh=False):
-        if not force_refresh and self.user_info and self.user_info['success']:
-            return self.user_info
+        """同一登录会话只发一次并行查询，短暂的网络故障不清空已确认的账号。"""
+        cookies = self.cookies
+        session = cookies.get("SESSDATA")
+        if not session:
+            return {"success": False, "msg": "未登录", "is_vip": False}
+        lock = self.__dict__.setdefault("_profile_lock", threading.Lock())
+        with lock:
+            if not force_refresh and self.user_info and self.user_info.get("success"):
+                return self.user_info
+            previous = getattr(self, "_profile_failure", None)
+            if not force_refresh and previous and previous[0] is cookies and time.monotonic() < previous[1]:
+                return previous[2]
+            pending = getattr(self, "_profile_pending", None)
+            if pending is None or pending[0] is not cookies:
+                future = Future()
+                self._profile_pending = (cookies, future)
 
+                def fetch():
+                    try:
+                        info = self._fetch_user_info()
+                    except Exception as exc:
+                        logger.warning("读取账号信息异常：%s", type(exc).__name__)
+                        info = {"success": False, "msg": "暂时无法获取账号信息"}
+                    future.set_result(info)
+
+                threading.Thread(target=fetch, daemon=True, name="profile-fetch").start()
+            else:
+                future = pending[1]
+
+        try:
+            info = future.result(timeout=5)
+        except FutureTimeout:
+            info = {"success": False, "msg": "获取账号信息超时，请稍后重试"}
+        with lock:
+            if cookies is not self.cookies or session != self.cookies.get("SESSDATA"):
+                return {"success": False, "msg": "登录账号已变更"}
+            if self._profile_pending and self._profile_pending[1] is future:
+                self._profile_pending = None
+                if info.get("success"):
+                    self.user_info = info
+                    self._profile_failure = None
+                else:
+                    if info.get("login_expired"):
+                        self.user_info = None
+                    self._profile_failure = (cookies, time.monotonic() + 10, info)
+        return info
+
+    def _fetch_user_info(self):
         api_url = self.config.get_api_url("login_status_api")
         if not api_url:
             return {"success": False, "msg": "配置错误：未找到用户信息API地址", "is_vip": False}
 
-        success, result = self._api_request(api_url, use_cache=not force_refresh)
-        if not success:
-            return {"success": False, "msg": f"获取用户信息失败：{result['error']}", "is_vip": False}
+        success, result = self._api_request(api_url, use_cache=False, quick=True)
+        code = result.get('code')
+        data = result.get('data') or {}
+        # 限流、超时或返回缺字段不代表会话失效，不能抹去上一次确认的账号。
+        if code == -101 or (success and code == 0 and data.get('isLogin') is False):
+            return {"success": False, "login_expired": True, "msg": "未登录或Cookie失效", "is_vip": False}
+        if not success or code != 0 or data.get('isLogin') is not True:
+            msg = result.get('error') or result.get('message') or '未返回登录状态'
+            return {"success": False, "msg": f"获取用户信息失败：{msg}", "is_vip": False}
 
-        code = result.get('code', -1)
-        if code != 0:
-            msg = result.get('message', '未知错误')
-            return {"success": False, "msg": f"API返回错误：{msg}（code={code}）", "is_vip": False}
-
-        data = result.get('data', {})
-        is_login = data.get('isLogin', False)
-        if not is_login:
-            return {"success": False, "msg": "未登录或Cookie失效", "is_vip": False}
-
-        self.user_info = {
+        return {
             "success": True,
             "uname": data.get('uname', '未知用户'),
             "mid": str(data.get('mid', '未知ID')),
@@ -1872,18 +1922,18 @@ class BilibiliParser:
             "face": data.get('face', ''),
             "msg": f"登录用户：{data.get('uname', '未知用户')} | 等级{data.get('level_info', {}).get('current_level', 0)} | {'会员' if data.get('vipStatus') == 1 else '普通用户'}"
         }
-        return self.user_info
-    
+
     def get_user_detail(self):
+        basic_user_detail = {"success": False, "error": "暂时无法获取账号信息"}
         try:
-            user_info = self.get_user_info()
+            user_info = self.get_user_info(force_refresh=not self.user_info)
             if not user_info.get("success"):
-                return {"success": False, "error": "未登录或Cookie失效"}
-            
+                return {"success": False, "error": user_info.get("msg", "暂时无法获取账号信息")}
+
             mid = user_info.get("mid", "")
             if not mid:
                 return {"success": False, "error": "获取用户ID失败"}
-            
+
             basic_user_detail = {
                 "success": True,
                 "mid": user_info.get("mid", ""),
@@ -1895,32 +1945,28 @@ class BilibiliParser:
                 "coins": 0,
                 "vip": {"status": 1 if user_info.get("is_vip") else 0, "type": user_info.get("vip_type", 0)},
                 "is_senior_member": 0,
-                "jointime": 0
+                "jointime": 0,
+                "partial": True
             }
-            
-            url = f"https://api.bilibili.com/x/space/acc/info"
+
+            url = "https://api.bilibili.com/x/space/acc/info"
             params = {
                 "mid": mid
             }
-            
-            logger.info(f"当前session cookie字段: {sorted(self.session.cookies.keys())}")
-            
-            logger.info(f"尝试获取用户详细信息，URL: {url}, params: {params}")
-            success, result = self._api_request(url, use_wbi=False, params=params)
-            logger.info(f"API请求结果 - success: {success}, result: {result}")
-            
+
+            success, result = self._api_request(url, params=params, quick=True, use_cache=False)
             if not success:
                 logger.debug(f"获取用户详细信息失败：{result.get('error', '未知错误')}，使用基本信息")
                 return basic_user_detail
-            
+
             code = result.get('code', -1)
             if code != 0:
                 msg = result.get('message', '未知错误')
                 logger.debug(f"API返回错误：{msg}（code={code}），使用基本信息")
                 return basic_user_detail
-            
+
             data = result.get('data', {})
-            
+
             user_detail = {
                 "success": True,
                 "mid": data.get('mid', user_info.get("mid", "")),
@@ -1932,30 +1978,15 @@ class BilibiliParser:
                 "coins": data.get('coins', 0),
                 "vip": data.get('vip', {"status": 1 if user_info.get("is_vip") else 0, "type": user_info.get("vip_type", 0)}),
                 "is_senior_member": data.get('is_senior_member', 0),
-                "jointime": data.get('jointime', 0)
+                "jointime": data.get('jointime', 0),
+                "birthday": data.get('birthday', "")
             }
-            
-            logger.debug(f"获取到的用户详细信息：{user_detail}")
-            
+
             return user_detail
         except Exception as e:
             logger.debug(f"获取用户详细信息失败：{str(e)}，使用基本信息")
-            if 'user_info' not in locals():
-                user_info = self.get_user_info()
-            return {
-                "success": True,
-                "mid": user_info.get("mid", ""),
-                "name": user_info.get("uname", "未知用户"),
-                "sex": "保密",
-                "face": user_info.get("face", ""),
-                "sign": "无签名",
-                "level": user_info.get("level", 0),
-                "coins": 0,
-                "vip": {"status": 1 if user_info.get("is_vip") else 0, "type": user_info.get("vip_type", 0)},
-                "is_senior_member": 0,
-                "jointime": 0
-            }
-    
+            return basic_user_detail
+
     def get_space_info(self, mid):
         try:
             url = f"https://api.bilibili.com/x/web-interface/card"
@@ -2254,6 +2285,7 @@ class BilibiliParser:
             all_videos = [self._parse_space_video_item(item) for item in items]
             logger.info(f"Web 接口第 {page} 页加载完成，本页 {len(all_videos)} 个，总计 {total} 个")
 
+            missing_pages = []
             if load_all and not keyword and total > ps * page:
                 import math
                 total_pages = math.ceil(total / ps)
@@ -2282,6 +2314,7 @@ class BilibiliParser:
                         all_videos.extend(self._parse_space_video_item(item) for item in p_items)
                         logger.info(f"已加载第 {p}/{total_pages} 页，累计 {len(all_videos)} 个视频")
                     else:
+                        missing_pages.append(p)
                         logger.warning(f"加载第 {p} 页失败：{p_data.get('error')}，跳过")
 
                 if progress_callback:
@@ -2290,6 +2323,7 @@ class BilibiliParser:
             return {
                 "success": True,
                 "videos": all_videos,
+                "missing_pages": missing_pages,
                 "page": page,
                 "ps": ps,
                 "total": total
@@ -2339,6 +2373,7 @@ class BilibiliParser:
             import os
             import subprocess
 
+            import _pathsetup
             hevc_appx = os.path.join(_pathsetup.project_root(), "hevc安装.Appx")
 
             if not os.path.exists(hevc_appx):
@@ -2618,7 +2653,6 @@ class BilibiliParser:
         return self.video_parser.bv2av(bvid)
 
     def parse_media_url(self, url):
-        self._wait_session_ready()
         return self.video_parser.parse_media_url(url)
             
     def get_captcha(self):
@@ -2926,7 +2960,7 @@ class BilibiliParser:
             self.session.headers.update(headers)
             
             logger.info(f"发送登录请求到：{url}")
-            logger.info(f"登录参数：{data}")
+            logger.debug("密码登录请求参数字段：%s（敏感字段已脱敏）", sorted(data.keys()))
             
             resp = self.session.post(url, data=data, timeout=10)
             
@@ -2968,8 +3002,13 @@ class BilibiliParser:
             url = data.get('url', '')
             
             
-            logger.info(f"Login response: code={code}, message={message}, data={data}")
-            logger.info(f"完整登录响应：{login_data}")
+            logger.info(
+                "Login response: code=%s, message=%s, status=%s, has_url=%s",
+                code,
+                message,
+                data.get('status') if isinstance(data, dict) else None,
+                bool(url),
+            )
             
             
             data_data = data.get('data', {})
@@ -2979,14 +3018,17 @@ class BilibiliParser:
                 risk_message = data_message or message or "登录存在风险，需要验证"
                 if risk_message == "OK" or not risk_message:
                     risk_message = "登录存在风险，需要验证"
-                logger.info(f"Risk detected in login response: message={risk_message}, url={url}, status={status_val}")
+                logger.info(
+                    "Risk detected in login response: message=%s, status=%s, has_url=%s",
+                    risk_message, status_val, bool(url),
+                )
                 tmp_token = ''
                 if url:
                     import re as _re
                     m = _re.search(r'tmp_token=([a-f0-9]+)', url)
                     if m:
                         tmp_token = m.group(1)
-                        logger.info(f"Extracted tmp_token: {tmp_token[:20]}...")
+                        logger.debug("Extracted tmp_token (redacted, len=%d)", len(tmp_token))
                     else:
                         from urllib.parse import urlparse, parse_qs
                         try:
@@ -2994,7 +3036,7 @@ class BilibiliParser:
                             qs = parse_qs(parsed.query)
                             if 'tmp_token' in qs:
                                 tmp_token = qs['tmp_token'][0]
-                                logger.info(f"Extracted tmp_token from URL params: {tmp_token[:20]}...")
+                                logger.debug("Extracted tmp_token from URL params (redacted, len=%d)", len(tmp_token))
                         except Exception:
                             pass
                 return {
@@ -3073,10 +3115,7 @@ class BilibiliParser:
                     logger.warning(f"SSO 跳转处理失败：{str(e)}")
             
             
-            self._init_session()
-            
-            
-            user_info = self.get_user_info()
+            user_info = self.get_user_info(force_refresh=True)
             
             return {
                 "success": True,
@@ -3227,7 +3266,7 @@ class BilibiliParser:
                 raise Exception(f"发送短信验证码失败：HTTP {resp.status_code}")
             
             content = resp.text.strip()
-            logger.debug(f"发送短信验证码响应：{content}")
+            logger.debug("发送短信验证码响应长度：%d（内容已脱敏）", len(content))
             
             try:
                 sms_data = resp.json()
@@ -3307,7 +3346,7 @@ class BilibiliParser:
                 raise Exception(f"短信验证码验证失败：HTTP {resp.status_code}")
             
             content = resp.text.strip()
-            logger.debug(f"短信验证码验证响应：{content}")
+            logger.debug("短信验证码验证响应长度：%d（内容已脱敏）", len(content))
             
             try:
                 verify_data = resp.json()
@@ -3329,7 +3368,7 @@ class BilibiliParser:
             
             if "risk" in risk_url or "verify" in risk_url or "环境存在风险" in message:
                 risk_message = message or "登录存在风险，需要验证"
-                logger.debug(f"Risk detected in SMS login: message={risk_message}, url={risk_url}")
+                logger.debug("Risk detected in SMS login: message=%s, has_url=%s", risk_message, bool(risk_url))
                 return {
                     "success": False,
                     "error": risk_message,
@@ -3357,10 +3396,7 @@ class BilibiliParser:
                     self.save_cookies(cookie_str)
             
             
-            self._init_session()
-            
-            
-            user_info = self.get_user_info()
+            user_info = self.get_user_info(force_refresh=True)
             
             return {
                 "success": True,
@@ -3403,8 +3439,10 @@ class BilibiliParser:
 
             self.session.headers.update(headers)
 
+            _tel_s = str(tel or "")
+            _masked_risk_tel = f"{_tel_s[:3]}****{_tel_s[-4:]}" if len(_tel_s) >= 7 else "***"
             logger.info(f"发送风控验证请求到：{url}")
-            logger.info(f"verify_risk_sms: tmp_token={tmp_token[:20]}..., cid={cid}, tel={tel}")
+            logger.info("verify_risk_sms: cid=%s, tel=%s, has_tmp_token=%s", cid, _masked_risk_tel, bool(tmp_token))
 
             resp = self.session.post(url, data=data, timeout=10)
 
@@ -3416,7 +3454,7 @@ class BilibiliParser:
                 raise Exception(f"风控验证失败：HTTP {resp.status_code}")
 
             content = resp.text.strip()
-            logger.debug(f"风控验证响应：{content}")
+            logger.debug("风控验证响应长度：%d（内容已脱敏）", len(content))
 
             try:
                 verify_data = resp.json()
@@ -3463,7 +3501,7 @@ class BilibiliParser:
             data_inner = verify_data.get('data', {})
             sso_url = data_inner.get('url', '') if isinstance(data_inner, dict) else ''
             if sso_url:
-                logger.info(f"处理风控验证 SSO 跳转：{sso_url}")
+                logger.info("处理风控验证 SSO 跳转（URL 已隐藏，含凭据）")
                 try:
                     sso_resp = self.session.get(sso_url, timeout=10, allow_redirects=True)
                     logger.info(f"SSO 跳转响应状态码：{sso_resp.status_code}")
@@ -3475,9 +3513,7 @@ class BilibiliParser:
                 except Exception as e:
                     logger.warning(f"SSO 跳转处理失败：{str(e)}")
 
-            self._init_session()
-
-            user_info = self.get_user_info()
+            user_info = self.get_user_info(force_refresh=True)
 
             return {
                 "success": True,
@@ -3498,6 +3534,7 @@ class BilibiliParser:
         s = str(spec).strip()
         if not s:
             return None, ""
+        s = re.sub(r'\s*-\s*', '-', s)
         for ch in ('，', '、', ' ', ';', '；'):
             s = s.replace(ch, ',')
         picked = set()
@@ -3518,7 +3555,9 @@ class BilibiliParser:
                     picked.add(int(part))
         except Exception:
             return None, f"无法识别的集数格式：{spec}（示例：1-5,8,10-12）"
-        return (picked or None), ""
+        if not picked or min(picked) < 1:
+            return None, "集数必须为正整数"
+        return picked, ""
 
     @staticmethod
     def _ep_number(ep):
@@ -3617,6 +3656,26 @@ class BilibiliParser:
                     return ep
         return episodes[0]
 
+    def _select_season_episodes(self, info, media_id, episode_page, parse_mode, ep_filter):
+        episodes = info["episodes"]
+        current = self._pick_current_episode(info, media_id)
+        if episode_page:
+            if episode_page > len(episodes):
+                raise ValueError(f"未找到第 {episode_page} 集")
+            current = episodes[episode_page - 1]
+            episodes = [current]
+        elif parse_mode == "page_only":
+            episodes = [current]
+        elif ep_filter:
+            episodes = [ep for i, ep in enumerate(episodes, 1) if (self._ep_number(ep) or i) in ep_filter]
+            if not episodes:
+                raise ValueError("指定范围内没有可解析的剧集")
+            if current not in episodes:
+                current = episodes[0]
+        info["episodes"] = episodes
+        info["current_ep_id"] = str(current.get("ep_id") or "")
+        return current
+
     def _build_access_notice(self, media_type, is_charging, info, episodes, play_ok):
         notices = []
         info = info or {}
@@ -3671,14 +3730,21 @@ class BilibiliParser:
         return ("包含不可下载内容：" + "；".join(notices)) if notices else ""
 
     def parse_media(self, media_type, media_id, is_tv_mode=False, progress_callback=None, permission_denied_retries=1, cancel_check=None, episode_page=None, max_episodes=200, parse_mode=None, episode_range=None):
-        self._wait_session_ready()
-        ep_filter, _range_err = self.parse_episode_range(episode_range)
+        if media_type not in ("video", "av", "sponsor", "bangumi", "cheese", "space", "space_list"):
+            return {"success": False, "error": "请在对应的直播、音频或 UP 主空间页面解析此链接"}
+        if episode_page is not None and (not isinstance(episode_page, int) or episode_page < 0):
+            return {"success": False, "error": "分P编号必须为正整数"}
+        episode_page = episode_page or None
+        ep_filter, _range_err = self.parse_episode_range(None if parse_mode == "page_only" else episode_range)
         if _range_err:
             return {"success": False, "error": _range_err}
         if ep_filter:
             logger.info(f"集数范围过滤已启用：{sorted(ep_filter)[:50]}{'...' if len(ep_filter) > 50 else ''}")
-        load_collection = parse_mode not in ("video_only", "page_only")
-        force_full_collection = parse_mode == "collection"
+        self._wait_session_ready()
+        linked_page = episode_page if parse_mode == "link_selection" else None
+        if parse_mode == "link_selection":
+            episode_page = None
+        load_collection = parse_mode not in ("video_only", "page_only") and not episode_page
         pp = f" (指定P{episode_page})" if episode_page else ""
         logger.info(f"开始解析媒体信息: 类型={media_type}, ID={media_id}{pp}")
         try:
@@ -3711,365 +3777,116 @@ class BilibiliParser:
                     "error": "space_list类型需要在UI层通过show_space_videos处理，请使用主界面解析合集/系列链接"
                 }
 
-            if media_type == "av":
-                try:
-                    if progress_callback:
-                        progress_callback(12, "正在获取视频信息...")
-                    av_data = self._get_av_info(media_id)
-                    logger.info(f"获取AV数据成功")
-                    
-                    is_bangumi = False
-                    
-                    if 'season_id' in av_data and av_data['season_id'] > 0:
-                        
-                        is_bangumi = True
-                        logger.info(f"发现season_id: {av_data['season_id']}")
-                    elif 'is_chargeable_season' in av_data and av_data['is_chargeable_season']:
-                        
-                        is_bangumi = True
-                        logger.info(f"发现is_chargeable_season: {av_data['is_chargeable_season']}")
-                    elif 'redirect_url' in av_data and 'bangumi' in av_data['redirect_url']:
-                        
-                        is_bangumi = True
-                        logger.info(f"发现redirect_url: {av_data['redirect_url']}")
-                    
-                    logger.info(f"是否为番剧: {is_bangumi}")
-                    
-                    if is_bangumi:
-                        
-                        media_type = "bangumi"
-                        logger.info("转换为番剧处理")
-                        
-                        
-                        if 'redirect_url' in av_data and 'bangumi' in av_data['redirect_url']:
-                            redirect_url = av_data['redirect_url']
-                            logger.info(f"发现番剧重定向链接: {redirect_url}")
-                            
-                            redirect_parse = self.parse_media_url(redirect_url)
-                            logger.info(f"重定向链接解析结果: {redirect_parse}")
-                            if redirect_parse['type'] == 'bangumi' and redirect_parse['id']:
-                                bangumi_id = redirect_parse['id']
-                                logger.info(f"获取到的番剧ID: {bangumi_id}")
-                                try:
-                                    
-                                    logger.info(f"尝试获取番剧信息，ID: {bangumi_id}")
-                                    if progress_callback:
-                                        progress_callback(20, "正在获取番剧信息...")
-                                    bangumi_full_info = self._get_bangumi_full_info(bangumi_id)
-                                    if not bangumi_full_info.get('episodes'):
-                                        raise Exception("番剧未返回任何剧集")
-                                    logger.info(f"番剧信息获取成功")
-                                    bangumi_info = bangumi_full_info
-                                    season_title = bangumi_full_info['season_title']
-                                    first_ep = bangumi_full_info['episodes'][0]
-                                    bvid = first_ep['bvid']
-                                    cid = first_ep['cid']
-                                    first_ep_title = first_ep.get('ep_title', f"第1集")
-                                    title = self._sanitize_filename(f"{season_title}_{first_ep_title}")
-                                    logger.info(f"番剧信息获取成功: {season_title}")
-                                    
-                                    media_id = bangumi_id
-                                    
-                                    pass
-                                except Exception as e:
-                                    logger.error(f"使用重定向链接获取番剧信息失败: {str(e)}")
-                                    
-                                    media_type = "video"
-                                    bvid = av_data['bvid']
-                                    cid = av_data['cid']
-                                    title = self._sanitize_filename(av_data['title'])
-                                    collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                                    logger.info(f"回退为普通视频处理: {title}")
-                        else:
-                            
-                            season_id = av_data.get('season_id', '')
-                            if not season_id:
-                                
-                                season_id = av_data.get('season', {}).get('season_id', '')
-                            if season_id:
-                                try:
-                                    
-                                    if progress_callback:
-                                        progress_callback(20, "正在获取番剧信息...")
-                                    bangumi_full_info = self._get_bangumi_full_info(season_id)
-                                    bangumi_info = bangumi_full_info
-                                    season_title = bangumi_full_info['season_title']
-                                    first_ep = bangumi_full_info['episodes'][0]
-                                    bvid = first_ep['bvid']
-                                    cid = first_ep['cid']
-                                    first_ep_title = first_ep.get('ep_title', f"第1集")
-                                    title = self._sanitize_filename(f"{season_title}_{first_ep_title}")
-                                    logger.info(f"使用season_id获取番剧信息成功: {season_title}")
-                                except Exception as e:
-                                    logger.error(f"使用season_id获取番剧信息失败: {str(e)}")
-                                    
-                                    media_type = "video"
-                                    bvid = av_data['bvid']
-                                    cid = av_data['cid']
-                                    title = self._sanitize_filename(av_data['title'])
-                                    collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                                    logger.info(f"回退为普通视频处理: {title}")
-                            else:
-                                
-                                media_type = "video"
-                                bvid = av_data['bvid']
-                                cid = av_data['cid']
-                                title = self._sanitize_filename(av_data['title'])
-                                collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                    else:
-                        
-                        media_type = "video"
-                        bvid = av_data['bvid']
-                        cid = av_data['cid']
-                        title = self._sanitize_filename(av_data['title'])
-                        
-                        collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                except Exception as e:
-                    logger.error(f"AV信息获取失败: {str(e)}")
-                    if not self.cookies:
-                        logger.info("未登录，可能需要登录才能访问此视频")
-                        return {
-                            "success": False,
-                            "error": "视频可能需要登录才能访问，请先登录"
-                        }
-                    logger.info("尝试使用课程API解析此AV号...")
-                    try:
-                        if progress_callback:
-                            progress_callback(15, "尝试使用课程API解析...")
-                        cheese_info = self._get_cheese_full_info(media_id)
-                        if cheese_info and cheese_info.get('success', True):
-                            logger.info("使用课程API解析成功！")
-                            media_type = "cheese"
-                            season_title = cheese_info['season_title']
-                            first_ep = cheese_info['episodes'][0]
-                            bvid = first_ep.get('bvid', '') or ''
-                            aid = first_ep.get('aid', '') or ''
-                            cid = first_ep['cid']
-                            first_ep_title = first_ep.get('ep_title', f"第1集")
-                            title = self._sanitize_filename(f"{season_title}_{first_ep_title}")
-                            collection = cheese_info['episodes']
-                        else:
-                            logger.error("课程API解析也失败")
-                            logger.info("尝试使用其他API端点...")
-                            api_endpoints = [
-                                ("https://api.bilibili.com/x/web-interface/view", {"aid": media_id}),
-                                ("https://api.bilibili.com/x/web-interface/view/detail", {"aid": media_id}),
-                                ("https://api.bilibili.com/x/web-interface/view?jsonp=jsonp", {"aid": media_id}),
-                                ("https://api.bilibili.com/x/player/pagelist", {"aid": media_id})
-                            ]
-                            
-                            success = False
-                            for url, params in api_endpoints:
-                                try:
-                                    logger.info(f"尝试API: {url} with params: {params}")
-                                    success, api_data = self._api_request(url, params=params)
-                                    if success and api_data.get('code') == 0:
-                                        data = api_data.get('data', {})
-                                        if 'View' in data:
-                                            view = data['View']
-                                        elif 'list' in data:
-                                            view = data
-                                        else:
-                                            view = data
-                                        
-                                        if view and (view.get('bvid') or view.get('title')):
-                                            logger.info(f"使用{url} API解析成功！")
-                                            media_type = "video"
-                                            bvid = view.get('bvid', media_id)
-                                            cid = view.get('cid', 0)
-                                            title = self._sanitize_filename(view.get('title', '未知视频'))
-                                            collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                                            success = True
-                                            break
-                                except Exception as e3:
-                                    logger.error(f"API {url} 解析失败: {str(e3)}")
-                            
-                            if not success:
-                                return {
-                                    "success": False,
-                                    "error": "视频不存在或已被删除（或需要登录）"
-                                }
-                    except Exception as e2:
-                        logger.error(f"课程API解析失败: {str(e2)}")
-                        return {
-                            "success": False,
-                            "error": "视频不存在或已被删除（或需要登录）"
-                        }
+            if media_type in ("video", "av", "sponsor"):
+                if progress_callback:
+                    progress_callback(15, "正在获取视频详情...")
+                is_charging_content = media_type == "sponsor"
+                if media_type == "av":
+                    video_info = self._get_av_info(media_id)
+                    bvid = video_info.get("bvid") or self.av2bv(media_id)
+                else:
+                    bvid = media_id
+                    video_info = self._get_video_main_info(bvid)
 
-            elif media_type == "sponsor":
+                redirect_url = video_info.get("redirect_url")
+                target = self.parse_media_url(redirect_url) if redirect_url else {}
+                if media_type == "av" and not redirect_url and video_info.get("season_id") and not video_info.get("ugc_season"):
+                    target = {"type": "bangumi", "id": str(video_info["season_id"])}
+                if target.get("type") in ("bangumi", "cheese"):
+                    return self.parse_media(
+                        target["type"], target["id"], is_tv_mode, progress_callback,
+                        permission_denied_retries=permission_denied_retries, cancel_check=cancel_check,
+                        episode_page=episode_page, max_episodes=max_episodes,
+                        parse_mode=parse_mode, episode_range=episode_range,
+                    )
 
                 media_type = "video"
-                bvid = media_id
-                cid = self._get_cid(media_type, bvid)
-                video_info = self._get_video_main_info(bvid)
-                title = self._sanitize_filename(video_info['title'])
-                collection = self._get_collection_info(bvid, progress_callback=progress_callback)
-                is_charging_content = True
-                logger.info(f"充电视频处理: {title}")
-
-            if media_type == "video":
-                if not bvid:
-                    bvid = media_id
+                title = self._sanitize_filename(video_info.get("title") or bvid)
+                pages = video_info.get("pages") or []
+                cid = video_info.get("cid") or (pages[0].get("cid") if pages else None)
+                if linked_page:
+                    part = next((p for i, p in enumerate(pages, 1) if (p.get("page") or i) == linked_page), None)
+                    if not part and linked_page != 1:
+                        return {"success": False, "error": f"未找到第 {linked_page} 个分P"}
+                    if part:
+                        cid = part.get("cid") or self._get_cid(media_type, bvid, linked_page)
                 if not cid:
-                    if progress_callback:
-                        progress_callback(15, "正在获取视频分P信息...")
                     cid = self._get_cid(media_type, bvid)
-                if not title or not collection:
-                    if progress_callback:
-                        progress_callback(16, "正在获取视频详情...")
-                    video_info = self._get_video_main_info(bvid)
-                    if not title:
-                        title = self._sanitize_filename(video_info['title'])
+                if video_info.get("is_upower_exclusive") or video_info.get("is_upower_play"):
+                    is_charging_content = True
+                is_interact = False
+                interact_info = None
+                if 'interaction' in video_info:
+                    is_interact = True
+                    interact_info = video_info['interaction']
+                    logger.info("检测到互动视频")
 
-                    redirect_url = video_info.get('redirect_url', '') if video_info else ''
-                    is_upower_exclusive = bool(video_info.get('is_upower_exclusive', False)) if video_info else False
-                    is_upower_play = bool(video_info.get('is_upower_play', False)) if video_info else False
+                elif 'is_stein_gate' in video_info and video_info['is_stein_gate']:
+                    is_interact = True
+                    interact_info = {"is_stein_gate": True}
+                    logger.info("通过is_stein_gate字段检测到互动视频")
 
-                    if redirect_url and not is_charging_content:
-                        logger.info(f"检测到 redirect_url，跳转番剧/影视解析: {redirect_url}")
+                elif 'stein_guide_cid' in video_info and video_info['stein_guide_cid']:
+                    is_interact = True
+                    interact_info = {"stein_guide_cid": video_info['stein_guide_cid']}
+                    logger.info(f"通过stein_guide_cid字段检测到互动视频：{video_info['stein_guide_cid']}")
+
+
+                if load_collection:
+                    collection = self._get_collection_info(bvid, progress_callback=progress_callback, video_data=video_info)
+                    if len(collection) <= 1:
+                        owner_mid = (video_info.get("owner") or {}).get("mid")
+                        series = self._get_series_info(bvid, mid=owner_mid)
+                        if len(series) > 1:
+                            collection = series
+                if not collection:
+                    for i, page in enumerate(pages or [{"cid": cid, "duration": video_info.get("duration", 0)}], 1):
+                        number = page.get("page") or i
+                        duration = page.get("duration") or 0
+                        collection.append({
+                            "page": number, "cid": page.get("cid"), "bvid": bvid,
+                            "title": self._resolve_page_title(page.get("part"), number, title, multi=len(pages) > 1),
+                            "duration": duration, "duration_str": self._format_duration(duration),
+                            "cover": video_info.get("pic", ""),
+                        })
+
+                if is_interact and interact_info:
+                    graph_version = interact_info.get('graph_version')
+                    if graph_version:
                         try:
-                            redirect_media = self.parse_media_url(redirect_url)
-                            if redirect_media.get('type') in ('bangumi', 'cheese'):
-                                return self.parse_media(
-                                    redirect_media['type'], redirect_media['id'],
-                                    is_tv_mode=is_tv_mode, progress_callback=progress_callback,
-                                    permission_denied_retries=permission_denied_retries,
-                                    cancel_check=cancel_check)
+                            interact_data = self._get_interact_video_info(bvid, graph_version)
+                            logger.info("获取到互动视频信息")
+
+                            if 'story_list' in interact_data:
+                                interact_modules = []
+                                for module in interact_data['story_list']:
+                                    interact_modules.append({
+                                        "module_id": module.get('node_id', ''),
+                                        "edge_id": module.get('edge_id', ''),
+                                        "title": module.get('title', ''),
+                                        "cid": module.get('cid', ''),
+                                        "cover": module.get('cover', '')
+                                    })
+
+                                collection.extend(interact_modules)
+                                logger.info(f"添加互动视频模块，共{len(interact_modules)}个")
                         except Exception as e:
-                            logger.warning(f"redirect_url 跳转失败: {e}")
+                            logger.error(f"获取互动视频模块信息失败：{str(e)}")
 
-                    if is_upower_exclusive or is_upower_play:
-                        is_charging_content = True
-                        logger.info(f"API字段识别为充电专属视频: is_upower_exclusive={is_upower_exclusive}, is_upower_play={is_upower_play}")
-
-
-                    is_interact = False
-                    interact_info = None
-                    if 'interaction' in video_info:
-                        is_interact = True
-                        interact_info = video_info['interaction']
-                        logger.info("检测到互动视频")
-                    
-                    elif 'is_stein_gate' in video_info and video_info['is_stein_gate']:
-                        is_interact = True
-                        interact_info = {"is_stein_gate": True}
-                        logger.info("通过is_stein_gate字段检测到互动视频")
-                    
-                    elif 'stein_guide_cid' in video_info and video_info['stein_guide_cid']:
-                        is_interact = True
-                        interact_info = {"stein_guide_cid": video_info['stein_guide_cid']}
-                        logger.info(f"通过stein_guide_cid字段检测到互动视频：{video_info['stein_guide_cid']}")
-                    
-                    if not load_collection:
-                        pages = video_info.get('pages', [])
-                        if parse_mode == "page_only" and episode_page and pages and len(pages) >= episode_page:
-                            target = pages[episode_page - 1]
-                            cid = target.get('cid', cid)
-                            collection = [{
-                                "page": target.get('page', episode_page),
-                                "cid": cid,
-                                "bvid": bvid,
-                                "title": self._resolve_page_title(target.get('part'), episode_page, video_info.get('title', ''), multi=len(pages) > 1),
-                                "duration": target.get('duration', 0),
-                                "duration_str": self._format_duration(target.get('duration', 0)),
-                                "cover": video_info.get('pic', '')
-                            }]
-                            logger.info(f"page_only模式：仅解析P{episode_page}，跳过合集加载")
-                        if not collection and pages:
-                            for page in pages:
-                                duration = page.get('duration', 0)
-                                collection.append({
-                                    "page": page.get('page', 0),
-                                    "cid": page.get('cid', 0),
-                                    "title": self._resolve_page_title(page.get('part'), page.get('page'), video_info.get('title', ''), multi=len(pages) > 1),
-                                    "duration": duration,
-                                    "duration_str": self._format_duration(duration)
-                                })
-                            logger.info(f"跳过合集加载，使用当前视频分P，共{len(collection)}集")
-                            if parse_mode == "page_only" and episode_page:
-                                filtered = [c for c in collection if c.get('page') == episode_page]
-                                if filtered:
-                                    collection = filtered
-                                    logger.info(f"page_only过滤：仅保留P{episode_page}")
-                    elif episode_page is not None and not collection:
-                        pages = video_info.get('pages', [])
-                        has_ugc = 'ugc_season' in video_info
-                        if pages and len(pages) >= episode_page and not has_ugc:
-                            target = pages[episode_page - 1]
-                            cid = target.get('cid', cid)
-                            collection = [{
-                                "page": target.get('page', episode_page),
-                                "cid": cid,
-                                "bvid": bvid,
-                                "title": self._resolve_page_title(target.get('part'), episode_page, video_info.get('title', ''), multi=len(pages) > 1),
-                                "duration": target.get('duration', 0),
-                                "duration_str": self._format_duration(target.get('duration', 0)),
-                                "cover": video_info.get('pic', '')
-                            }]
-                            logger.info(f"指定P快速路径：仅解析P{episode_page}，跳过合集加载")
-                        elif has_ugc:
-                            logger.info(f"视频属于合集，指定P将加载合集并限制最大{max_episodes}集")
-                    
+                if parse_mode == "page_only" or episode_page:
+                    number = episode_page or 1
+                    collection = [ep for ep in collection if ep.get("page") == number]
                     if not collection:
-                        if load_collection:
-                            _collection_max = max_episodes if episode_page else None
-                            collection = self._get_collection_info(bvid, max_items=_collection_max, progress_callback=progress_callback)
-                        logger.info(f"从API获取合集信息，共{len(collection)}集")
-                        
-                        if parse_mode != "video_only" and len(collection) <= 1:
-                            logger.info("合集信息只有1集，尝试查找视频所属系列...")
-                            _owner_mid = None
-                            if video_info and video_info.get('owner'):
-                                _owner_mid = video_info.get('owner', {}).get('mid')
-                            series_collection = self._get_series_info(bvid, mid=_owner_mid)
-                            if len(series_collection) > 1:
-                                collection = series_collection
-                                logger.info(f"找到系列，共{len(collection)}集")
-                        
-                        if not collection and 'pages' in video_info:
-                            for page in video_info['pages']:
-                                duration = page.get('duration', 0)
-                                collection.append({
-                                    "page": page.get('page', 0),
-                                    "cid": page.get('cid', 0),
-                                    "title": self._resolve_page_title(page.get('part'), page.get('page'), video_info.get('title', ''), multi=len(video_info['pages']) > 1),
-                                    "duration": duration,
-                                    "duration_str": self._format_duration(duration)
-                                })
-                            logger.info(f"从video_info获取分P信息，共{len(collection)}集")
-                    
-                    if episode_page is not None and len(collection) > 1 and parse_mode != "video_only" and 'ugc_season' not in video_info:
-                        orig_count = len(collection)
-                        filtered = [c for c in collection if c.get('page') == episode_page]
-                        if filtered:
-                            collection = filtered
-                            logger.info(f"指定分P过滤：从{orig_count}集中筛选出P{episode_page}")
-                        else:
-                            logger.warning(f"指定分P{episode_page}未在合集中找到，保留全部{orig_count}集")
-                    
-                    
-                    if is_interact and interact_info:
-                        graph_version = interact_info.get('graph_version')
-                        if graph_version:
-                            try:
-                                interact_data = self._get_interact_video_info(bvid, graph_version)
-                                logger.info("获取到互动视频信息")
-                                
-                                if 'story_list' in interact_data:
-                                    interact_modules = []
-                                    for module in interact_data['story_list']:
-                                        interact_modules.append({
-                                            "module_id": module.get('node_id', ''),
-                                            "edge_id": module.get('edge_id', ''),
-                                            "title": module.get('title', ''),
-                                            "cid": module.get('cid', ''),
-                                            "cover": module.get('cover', '')
-                                        })
-                                    
-                                    collection.extend(interact_modules)
-                                    logger.info(f"添加互动视频模块，共{len(interact_modules)}个")
-                            except Exception as e:
-                                logger.error(f"获取互动视频模块信息失败：{str(e)}")
+                        return {"success": False, "error": f"未找到第 {number} 个分P"}
+                elif ep_filter:
+                    collection = [ep for i, ep in enumerate(collection, 1) if (ep.get("page") or i) in ep_filter]
+                    if not collection:
+                        return {"success": False, "error": "指定范围内没有可解析的分P"}
+                if episode_page or ep_filter or parse_mode == "page_only":
+                    target = collection[0]
+                    bvid = target.get("bvid") or bvid
+                    cid = target.get("cid") or self._get_cid("video", bvid, target.get("sub_page") or 1)
+                    target["cid"] = cid
                 logger.info(f"视频信息处理完成: {title}")
 
             elif media_type == "bangumi":
@@ -4083,9 +3900,10 @@ class BilibiliParser:
                         "未能解析到任何剧集（可能原因：该番剧仅限港澳台/需大会员、"
                         "或链接指向的是分P而非番剧）。请确认链接后在设置中切换线路重试。"
                     )
-                bangumi_info = bangumi_full_info
-                season_title = bangumi_full_info['season_title']
-                first_ep = self._pick_current_episode(bangumi_full_info, media_id)
+                bangumi_info = dict(bangumi_full_info, episodes=[dict(ep) for ep in bangumi_full_info["episodes"]])
+                season_title = bangumi_info["season_title"]
+                first_ep = self._select_season_episodes(bangumi_info, media_id, episode_page, parse_mode, ep_filter)
+                collection = bangumi_info["episodes"]
                 bvid = first_ep['bvid']
                 cid = first_ep['cid']
                 first_ep_title = first_ep.get('ep_title', f"第1集")
@@ -4103,9 +3921,10 @@ class BilibiliParser:
                         "未能解析到任何课程集数（可能原因：课程需购买/登录态失效、"
                         "或该课程链接无效）。"
                     )
-                cheese_info = cheese_full_info
-                season_title = cheese_full_info['season_title']
-                first_ep = self._pick_current_episode(cheese_full_info, media_id)
+                cheese_info = dict(cheese_full_info, episodes=[dict(ep) for ep in cheese_full_info["episodes"]])
+                season_title = cheese_info["season_title"]
+                first_ep = self._select_season_episodes(cheese_info, media_id, episode_page, parse_mode, ep_filter)
+                collection = cheese_info["episodes"]
                 bvid = first_ep['bvid']
                 cid = first_ep['cid']
                 season_id = first_ep.get('season_id', media_id)
@@ -4168,18 +3987,6 @@ class BilibiliParser:
             
             if media_type == "cheese" and cheese_info:
                 episodes = cheese_info.get('episodes', [])
-                if parse_mode == "page_only" and episodes:
-                    _all_eps = list(episodes)
-                    _cur = None
-                    if episode_page and 1 <= episode_page <= len(_all_eps):
-                        _cur = _all_eps[episode_page - 1]
-                    else:
-                        _cur = self._pick_current_episode(cheese_info, media_id)
-                    if _cur:
-                        episodes = [_cur]
-                        cheese_info['episodes'] = episodes
-                        logger.info(f"仅指定单集模式：课程只保留 ep{_cur.get('ep_id', '')}")
-                collection = episodes  
                 logger.info(f"课程集数: {len(collection)}")
                 
                 total_episodes = len(episodes)
@@ -4191,13 +3998,9 @@ class BilibiliParser:
                     except (TypeError, ValueError):
                         _cheese_limit = None
                 for i, ep in enumerate(episodes):
-                    if ep_filter is not None:
-                        _n = self._ep_number(ep)
-                        if _n is None or _n not in ep_filter:
-                            episodes[i]['out_of_range'] = True
-                            continue
-                        episodes[i]['out_of_range'] = False
-                    if _cheese_limit and len(cheese_tasks) >= _cheese_limit:
+                    if ep is first_ep:
+                        continue
+                    if _cheese_limit and len(cheese_tasks) + 1 >= _cheese_limit:
                         break
                     cheese_tasks.append({
                         'index': i,
@@ -4211,6 +4014,9 @@ class BilibiliParser:
                     cancel_check=cancel_check, progress_callback=progress_callback,
                     progress_base=40, progress_span=60,
                     total_for_progress=total_episodes, phase_text="正在处理")
+                current_index = episodes.index(first_ep)
+                cheese_results[current_index] = play_info
+                cheese_tasks.append({"index": current_index})
                 if _cheese_cancelled:
                     _done_cnt = len(cheese_results)
                     logger.info(f"用户停止解析，返回已完成的 {_done_cnt}/{total_episodes} 集（课程）")
@@ -4254,18 +4060,6 @@ class BilibiliParser:
                         episodes[i]['title'] = f"{ep.get('ep_title', '')}（权限不足）"
             elif media_type == "bangumi" and bangumi_info:
                 episodes = bangumi_info.get('episodes', [])
-                if parse_mode == "page_only" and episodes:
-                    _all_eps = list(episodes)
-                    _cur = None
-                    if episode_page and 1 <= episode_page <= len(_all_eps):
-                        _cur = _all_eps[episode_page - 1]
-                    else:
-                        _cur = self._pick_current_episode(bangumi_info, media_id)
-                    if _cur:
-                        episodes = [_cur]
-                        bangumi_info['episodes'] = episodes
-                        logger.info(f"仅指定单集模式：番剧只保留 ep{_cur.get('ep_id', '')}")
-                collection = episodes  
                 logger.info(f"番剧集数: {len(collection)}")
                 
                 user_info = self.get_user_info()
@@ -4281,13 +4075,9 @@ class BilibiliParser:
                     except (TypeError, ValueError):
                         _bangumi_limit = None
                 for i, ep in enumerate(episodes):
-                    if ep_filter is not None:
-                        _n = self._ep_number(ep)
-                        if _n is None or _n not in ep_filter:
-                            episodes[i]['out_of_range'] = True
-                            continue
-                        episodes[i]['out_of_range'] = False
-                    if _bangumi_limit and len(bangumi_tasks) >= _bangumi_limit:
+                    if ep is first_ep:
+                        continue
+                    if _bangumi_limit and len(bangumi_tasks) + 1 >= _bangumi_limit:
                         break
                     bangumi_tasks.append({
                         'index': i,
@@ -4300,6 +4090,9 @@ class BilibiliParser:
                     cancel_check=cancel_check, progress_callback=progress_callback,
                     progress_base=40, progress_span=60,
                     total_for_progress=total_episodes, phase_text="正在检查")
+                current_index = episodes.index(first_ep)
+                bangumi_results[current_index] = play_info
+                bangumi_tasks.append({"index": current_index})
                 if _bangumi_cancelled:
                     _done_cnt = len(bangumi_results)
                     logger.info(f"用户停止解析，返回已完成的 {_done_cnt}/{total_episodes} 集（番剧）")
@@ -5508,29 +5301,12 @@ class BilibiliParser:
         except Exception as e:
             raise Exception(f"CID获取失败：{str(e)}（类型={media_type}, ID={media_id}）")
 
-    def _get_collection_info(self, bvid, max_items=None, progress_callback=None):
+    def _get_collection_info(self, bvid, max_items=None, progress_callback=None, video_data=None):
         if progress_callback:
             progress_callback(18, "正在检测合集/分P...")
         try:
-            url = self.config.get_api_url("video_info_api").format(bvid=bvid)
-            
-            import urllib.parse
-            url_parts = list(urllib.parse.urlparse(url))
-            query = dict(urllib.parse.parse_qsl(url_parts[4]))
-            success, data = self._api_request(url, timeout=10, use_wbi=True, params=query)
-            if not success:
-                raise Exception(f"获取合集信息失败：{data['error']}")
-            if data.get('code') != 0:
-                raise Exception(f"获取合集信息失败：{data.get('message', '未知错误')}")
-
-            
-            if 'data' in data:
-                video_data = data['data']
-            elif 'result' in data:
-                video_data = data['result']
-            else:
-                raise Exception(f"API返回格式错误，未找到data或result字段：{data}")
-
+            if video_data is None:
+                video_data = self._get_video_main_info(bvid)
             collection = []
             
             video_cover = video_data.get('pic', '')
@@ -5538,7 +5314,7 @@ class BilibiliParser:
             page_count = len(pages)
             
 
-            if page_count > 1 and 'ugc_season' not in video_data:
+            if page_count > 1 and not video_data.get("ugc_season"):
                 logger.info(f"视频有{page_count}个分P，优先使用分P信息")
                 for page in pages:
                     duration = page.get('duration', 0)
@@ -5553,7 +5329,7 @@ class BilibiliParser:
                     })
                 return collection
 
-            if 'ugc_season' in video_data:
+            if video_data.get("ugc_season"):
                 ugc_season = video_data['ugc_season']
                 season_id = ugc_season.get('id') or ugc_season.get('season_id')
                 upper_mid = ugc_season.get('mid') or ugc_season.get('upper_mid') or video_data.get('owner', {}).get('mid')
@@ -5574,12 +5350,11 @@ class BilibiliParser:
                         if 'episodes' in section:
                             for ep in section['episodes']:
 
-                                ep_pages = []
-                                if 'page' in ep:
-                                    ep_pages = [ep['page']]
-                                elif 'pages' in ep and ep['pages']:
-                                    ep_pages = ep['pages']
-                                
+                                ep_pages = ep.get("pages") or []
+                                if not ep_pages and isinstance(ep.get("page"), dict):
+                                    ep_pages = [ep["page"]]
+                                if not ep_pages and ep.get("cid"):
+                                    ep_pages = [ep]
                                 if not ep_pages:
                                     continue
                                 
@@ -5600,25 +5375,15 @@ class BilibiliParser:
                                     })
                                     page_idx += 1
                                 else:
-                                    collection.append({
-                                        "page": page_idx,
-                                        "cid": ep_pages[0].get('cid', 0),
-                                        "bvid": ep_bvid,
-                                        "title": self._sanitize_filename(ep_title),
-                                        "duration": 0,
-                                        "duration_str": "",
-                                        "cover": video_cover
-                                    })
-                                    page_idx += 1
-
                                     for pi, page_info in enumerate(ep_pages):
                                         duration = page_info.get('duration', 0)
                                         part_name = page_info.get('part', f"P{pi+1}")
                                         collection.append({
                                             "page": page_idx,
+                                            "sub_page": pi + 1,
                                             "cid": page_info.get('cid', 0),
                                             "bvid": ep_bvid,
-                                            "title": self._sanitize_filename(f"  │ P{pi+1} - {part_name}"),
+                                            "title": self._sanitize_filename(f"{ep_title} P{pi+1} - {part_name}"),
                                             "duration": duration,
                                             "duration_str": self._format_duration(duration),
                                             "cover": video_cover
@@ -5765,31 +5530,21 @@ class BilibiliParser:
                     page_idx += 1
                     logger.info(f"章节 '{arc_title}' 单分P，共1项")
                 else:
-                    collection.append({
-                        "page": page_idx,
-                        "cid": pages[0].get('cid', 0) if pages else arc.get('cid', 0),
-                        "bvid": arc_bvid,
-                        "title": self._sanitize_filename(arc_title),
-                        "duration": arc_duration,
-                        "duration_str": self._format_duration(arc_duration),
-                        "cover": arc_cover
-                    })
-                    page_idx += 1
-
                     for pi, page_info in enumerate(pages):
                         duration = page_info.get('duration', 0)
                         part_name = page_info.get('part', f"P{pi+1}")
                         collection.append({
                             "page": page_idx,
+                            "sub_page": pi + 1,
                             "cid": page_info.get('cid', 0),
                             "bvid": arc_bvid,
-                            "title": self._sanitize_filename(f"  │ P{pi+1} - {part_name}"),
+                            "title": self._sanitize_filename(f"{arc_title} P{pi+1} - {part_name}"),
                             "duration": duration,
                             "duration_str": self._format_duration(duration),
                             "cover": arc_cover
                         })
                         page_idx += 1
-                    logger.info(f"章节 '{arc_title}' 多分P，共{len(pages)+1}项")
+                    logger.info(f"章节 '{arc_title}' 多分P，共{len(pages)}项")
 
             if collection:
                 logger.info(f"构建完整合集列表，共 {len(collection)} 项（含分P）")
@@ -6110,11 +5865,10 @@ class BilibiliParser:
                 raise Exception(f"API返回格式错误，未找到data或result字段：{data}")
             
             
-            if 'View' in video_data:
-                
-                view_data = video_data['View']
-                
-                video_data.update(view_data)
+            if not isinstance(video_data, dict):
+                raise ValueError("视频详情为空或格式错误")
+            if isinstance(video_data.get("View"), dict):
+                video_data = {**video_data, **video_data["View"]}
             
             return video_data
         except Exception as e:
@@ -6596,15 +6350,12 @@ class BilibiliParser:
                             continue
 
                         
-                        _PREFERRED_HOSTS = ['bilivideo.com']
-                        _AVOID_HOSTS = ['mcdn.bilivideo.cn']
-
                         def _pick_best_url(url_list):
                             if not url_list:
                                 return ''
-                            _sorted_urls = sorted(url_list, key=lambda u: (
-                                any(m in u for m in _AVOID_HOSTS),
-                                -u.count('bilivideo.com')
+                            _sorted_urls = sorted(url_list, key=lambda candidate: (
+                                'mcdn.bilivideo.cn' in candidate,
+                                -candidate.count('bilivideo.com')
                             ))
                             return _sorted_urls[0].strip().strip('`')
 
@@ -7758,18 +7509,6 @@ class BilibiliParser:
             logger.error(f"文件解密失败：{str(e)}")
             return False
 
-    _download_session = None
-
-    def _get_download_session(self, headers=None):
-        if self._download_session is None:
-            self._download_session = requests.Session()
-            self._download_session.proxies = {}
-            self._download_session.trust_env = False
-            self._download_session.cookies.update(self.session.cookies)
-        if headers:
-            self._download_session.headers.update(headers)
-        return self._download_session
-
     def _download_segment(self, segment_url, segment_path, headers, segment_index, total_segments, progress_lock, progress_state, is_running=None):
         seg_session = requests.Session()
         seg_session.headers.update(headers)
@@ -7846,8 +7585,8 @@ class BilibiliParser:
         logger.info(f"分段 {segment_index+1} 下载完成，大小：{segment_size_downloaded/1024/1024:.2f}MB")
         return segment_path, segment_size_downloaded
 
-    def download_file(self, url, save_path, progress_callback, file_type="video", bvid=None, is_running=None, kid=None):
-        logger.info(f"开始下载{file_type}：{url[:100]}...")
+    def download_file(self, url, save_path, progress_callback, file_type="video", bvid=None, is_running=None, kid=None, transfer=None):
+        logger.info(f"开始下载{file_type}")
         if is_running is not None and not is_running():
             logger.info("下载已被取消")
             raise Exception("下载已被取消")
@@ -7912,226 +7651,6 @@ class BilibiliParser:
                 'Sec-Fetch-Site': 'same-site'
             }
             
-            session = self._get_download_session(headers)
-
-            CHUNK_THRESHOLD = 2 * 1024 * 1024
-            use_chunked = False
-            total_file_size = 0
-            try:
-                _mt = int(self.config.get_app_setting('max_threads', 4)) if self.config else 4
-            except Exception:
-                _mt = 4
-            if _mt >= 3:
-                CHUNK_COUNT = 1
-            elif _mt == 2:
-                CHUNK_COUNT = 2
-            else:
-                CHUNK_COUNT = 4
-
-            if not isinstance(url, list):
-                try:
-                    probe_headers = dict(headers)
-                    probe_headers['Range'] = 'bytes=0-0'
-                    probe_resp = session.get(url, headers=probe_headers, timeout=10, allow_redirects=True)
-                    if probe_resp.status_code == 206:
-                        cr = probe_resp.headers.get('Content-Range', '')
-                        if '/' in cr:
-                            total_file_size = int(cr.split('/')[-1])
-                        probe_resp.close()
-                        if total_file_size >= CHUNK_THRESHOLD:
-                            use_chunked = True
-                            logger.info(f"CDN支持Range请求，文件大小{total_file_size/1024/1024:.1f}MB，启用分片并发下载")
-                    elif probe_resp.status_code == 200:
-                        total_file_size = int(probe_resp.headers.get('Content-Length', 0))
-                        probe_resp.close()
-                        logger.info(f"CDN不支持Range请求(status=200)，使用普通下载，文件大小{total_file_size/1024/1024:.1f}MB")
-                    else:
-                        probe_resp.close()
-                        logger.info(f"探针请求返回{probe_resp.status_code}，使用普通下载")
-                except Exception as e:
-                    logger.warning(f"探针请求失败: {e}，使用普通下载")
-
-                if use_chunked and total_file_size > 0:
-                    if total_file_size < 5 * 1024 * 1024:
-                        CHUNK_COUNT = 1
-                    logger.info(f"文件大小{total_file_size/1024/1024:.1f}MB，启用{CHUNK_COUNT}分片并发下载（max_threads={_mt}）")
-
-            if use_chunked and total_file_size > 0:
-                chunk_size = total_file_size // CHUNK_COUNT
-                ranges = []
-                for i in range(CHUNK_COUNT):
-                    start = i * chunk_size
-                    end = total_file_size - 1 if i == CHUNK_COUNT - 1 else (i + 1) * chunk_size - 1
-                    ranges.append((start, end))
-
-                chunk_paths = []
-                for i in range(CHUNK_COUNT):
-                    chunk_filename = f"temp_{file_type}_chunk_{i}_{uuid.uuid4().hex}_{int(time.time())}.m4s"
-                    chunk_filename = re.sub(r'[\x00-\x1f\x7f:/\\*?"<>|]', '', chunk_filename)
-                    chunk_paths.append(os.path.join(temp_dir, chunk_filename))
-
-                progress_lock = threading.Lock()
-                progress_state = {
-                    'cumulative_size': 0,
-                    'chunk_progresses': [0] * CHUNK_COUNT,
-                    'chunk_sizes': [r[1] - r[0] + 1 for r in ranges],
-                    'last_callback_overall': -1
-                }
-                chunk_results = [None] * CHUNK_COUNT
-                chunked_failed = False
-
-                def _download_chunk(chunk_url, chunk_path, chunk_headers, chunk_index, chunk_start, chunk_end):
-                    ch_session = requests.Session()
-                    ch_session.trust_env = False
-                    ch_session.headers.update(chunk_headers)
-                    ch_session.cookies.update(self.session.cookies)
-
-                    chunk_total = chunk_end - chunk_start + 1
-                    chunk_downloaded = 0
-                    max_retries = 5
-                    for retry in range(max_retries):
-                        if is_running is not None and not is_running():
-                            ch_session.close()
-                            raise Exception("下载已取消")
-                        resp = None
-                        try:
-                            cur_start = chunk_start + chunk_downloaded
-                            chunk_headers_copy = dict(chunk_headers)
-                            chunk_headers_copy['Range'] = f'bytes={cur_start}-{chunk_end}'
-                            resp = ch_session.get(chunk_url, stream=True, headers=chunk_headers_copy, timeout=(15, 120))
-                            if resp.status_code != 206:
-                                _sc = resp.status_code
-                                resp.close()
-                                resp = None
-                                raise Exception(f"CDN返回{_sc}而非206，不支持Range请求")
-                            resp.raise_for_status()
-                            logger.info(f"分片{chunk_index}开始下载: bytes={cur_start}-{chunk_end} (已续传 {chunk_downloaded/1024/1024:.1f}MB), status=206")
-
-                            file_mode = 'ab' if chunk_downloaded > 0 else 'wb'
-                            with open(chunk_path, file_mode) as f:
-                                for chunk_data in resp.iter_content(chunk_size=1048576):
-                                    if is_running is not None and not is_running():
-                                        resp.close()
-                                        ch_session.close()
-                                        raise Exception("下载已取消")
-                                    if chunk_data:
-                                        f.write(chunk_data)
-                                        chunk_downloaded += len(chunk_data)
-                                        with progress_lock:
-                                            progress_state['cumulative_size'] += len(chunk_data)
-                                            chunk_pct = min(100, int(chunk_downloaded * 100 / chunk_total))
-                                            progress_state['chunk_progresses'][chunk_index] = chunk_pct
-                                            overall = min(99, int(progress_state['cumulative_size'] * 100 / total_file_size))
-                                            if progress_callback and overall != progress_state['last_callback_overall'] and overall % 2 == 0:
-                                                progress_state['last_callback_overall'] = overall
-                                                try:
-                                                    progress_callback(overall, progress_state['cumulative_size'], list(progress_state['chunk_progresses']))
-                                                except TypeError:
-                                                    progress_callback(overall, progress_state['cumulative_size'])
-
-                            resp.close()
-                            if chunk_downloaded < chunk_total:
-                                raise requests.exceptions.ChunkedEncodingError(
-                                    f"分片{chunk_index}不完整：已下载{chunk_downloaded}字节，"
-                                    f"应为{chunk_total}字节"
-                                )
-                            ch_session.close()
-                            logger.info(f"分片{chunk_index}下载完成: {chunk_downloaded/1024/1024:.1f}MB")
-                            return chunk_path, chunk_downloaded
-                        except Exception as e:
-                            if resp is not None:
-                                try:
-                                    resp.close()
-                                except Exception:
-                                    pass
-                                resp = None
-                            if str(e) == "下载已取消":
-                                ch_session.close()
-                                raise
-                            if is_running is not None and not is_running():
-                                ch_session.close()
-                                raise Exception("下载已取消")
-                            if retry >= max_retries - 1:
-                                ch_session.close()
-                                raise
-                            wait = 2 ** (retry + 1)
-                            logger.warning(f"分片{chunk_index}下载失败(已下载{chunk_downloaded/1024/1024:.1f}MB)，{wait}秒后重试({retry+1}/{max_retries}): {e}")
-                            slept = 0
-                            while slept < wait:
-                                if is_running is not None and not is_running():
-                                    ch_session.close()
-                                    raise Exception("下载已取消")
-                                time.sleep(min(0.5, wait - slept))
-                                slept += 0.5
-
-                    ch_session.close()
-                    raise Exception(f"分片{chunk_index}下载失败，已重试{max_retries}次")
-
-                try:
-                    max_workers = min(CHUNK_COUNT, 4)
-                    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                        futures = {}
-                        for i in range(CHUNK_COUNT):
-                            future = executor.submit(
-                                _download_chunk, url, chunk_paths[i], headers,
-                                i, ranges[i][0], ranges[i][1]
-                            )
-                            futures[future] = i
-
-                        for future in as_completed(futures):
-                            idx = futures[future]
-                            try:
-                                chunk_results[idx] = future.result()
-                            except Exception as e:
-                                if str(e) == "下载已取消":
-                                    logger.info(f"分片{idx}下载已取消")
-                                else:
-                                    logger.error(f"分片{idx}下载失败: {e}")
-                                chunked_failed = True
-                                raise
-
-                    logger.info(f"合并{CHUNK_COUNT}个分片...")
-                    _MERGE_BUF = 4 * 1024 * 1024
-                    with open(temp_path, 'wb') as outfile:
-                        for chunk_path, _ in chunk_results:
-                            with open(chunk_path, 'rb') as infile:
-                                while True:
-                                    data = infile.read(_MERGE_BUF)
-                                    if not data:
-                                        break
-                                    outfile.write(data)
-                            try:
-                                os.remove(chunk_path)
-                            except Exception:
-                                pass
-
-                    downloaded_size = total_file_size
-                    if progress_callback:
-                        progress_callback(100, downloaded_size)
-                except Exception as e:
-                    if str(e) == "下载已取消" or (is_running is not None and not is_running()):
-                        for cp in chunk_paths:
-                            try:
-                                if os.path.exists(cp):
-                                    os.remove(cp)
-                            except Exception:
-                                pass
-                        raise
-                    logger.warning(f"分片下载失败: {e}，回退到普通下载")
-                    chunked_failed = True
-                    for cp in chunk_paths:
-                        try:
-                            if os.path.exists(cp):
-                                os.remove(cp)
-                        except Exception:
-                            pass
-                    time.sleep(3)
-
-                if not chunked_failed:
-                    return temp_path
-                else:
-                    use_chunked = False
-
             if isinstance(url, list):
                 logger.info(f"开始多分段并发下载，共{len(url)}个分段")
                 total_segments = len(url)
@@ -8201,225 +7720,28 @@ class BilibiliParser:
                 
                 downloaded_size = cumulative_size
                 logger.info(f"分段合并完成，总大小：{downloaded_size/1024/1024:.2f}MB")
-            elif not use_chunked:
-                if os.path.exists(temp_path):
-                    downloaded_size = os.path.getsize(temp_path)
-                    logger.info(f"续传：已下载{downloaded_size}字节")
-                    headers['Range'] = f'bytes={downloaded_size}-'
-                    mode = 'ab'
-                else:
-                    downloaded_size = 0
-                    mode = 'wb'
-                
-                logger.debug(f"请求头：{headers}")
-
-                
-                logger.info(f"发送请求，URL：{url[:100]}...")
-                max_retries = self.config.get_app_setting("max_retry", 3) if self.config else 3
+                if not downloaded_size or os.path.getsize(temp_path) != downloaded_size:
+                    raise Exception("分段文件不完整")
+                if progress_callback:
+                    progress_callback(100, downloaded_size)
+            else:
+                from core.infra.http_resume import HttpTransfer
                 try:
-                    max_retries = int(max_retries)
-                except (ValueError, TypeError):
-                    max_retries = 3
-                retry_count = 0
-                response = None
-                while retry_count < max_retries:
-                    try:
-                        response = session.get(url, stream=True, headers=headers, timeout=(15, 30))
-                        logger.info(f"响应状态码：{response.status_code}")
-                        
-                        
-                        if response.status_code == 416:
-                            logger.info("文件已下载完成")
-                            response.close()
-                            if progress_callback:
-                                progress_callback(100, downloaded_size)
-                            return temp_path
-                        
-                        response.raise_for_status()
-                        break
-                    except requests.exceptions.RequestException as e:
-                        if response is not None:
-                            try:
-                                response.close()
-                            except Exception:
-                                pass
-                            response = None
-                        retry_count += 1
-                        if retry_count >= max_retries:
-                            raise
-                        wait = 2 ** retry_count
-                        logger.warning(f"请求失败，{wait}秒后重试：{str(e)}")
-                        time.sleep(wait)
-
-            
-            _hdr_total = int(response.headers.get('content-length', 0))
-            if 'content-range' in response.headers:
+                    threads = int(self.config.get_app_setting("max_threads", 4)) if self.config else 4
+                    retries = int(self.config.get_app_setting("max_retry", 3)) if self.config else 3
+                except (TypeError, ValueError):
+                    threads, retries = 4, 3
+                stream = transfer if transfer is not None else HttpTransfer()
                 try:
-                    _hdr_total = max(_hdr_total,
-                                     int(response.headers['content-range'].split('/')[-1]))
-                except (ValueError, TypeError):
-                    pass
-            total_size = _hdr_total
-            if total_file_size and total_file_size > total_size:
-                total_size = total_file_size
-            logger.info(f"文件大小：{total_size}字节")
+                    chunked = stream.download(
+                        url, temp_path, headers, self.session.cookies, progress_callback,
+                        is_running, max_threads=threads, retries=retries)
+                finally:
+                    if transfer is None:
+                        stream.close()
+                if chunked and file_type in ("video", "audio"):
+                    return temp_path
 
-            
-            logger.debug(f"打开文件，模式：{mode}")
-            
-            max_download_retries = 3
-            download_retry_count = 0
-            download_success = False
-            
-            while download_retry_count < max_download_retries and not download_success:
-                try:
-                    with open(temp_path, mode) as f:
-                        logger.debug("开始读取数据...")
-                        if total_size > 100 * 1024 * 1024:
-                            chunk_size = 262144
-                        elif total_size > 10 * 1024 * 1024:
-                            chunk_size = 131072
-                        else:
-                            chunk_size = 65536
-                        
-                        chunk_count = 0
-                        start_time = time.time()
-                        last_progress_update = time.time()
-                        last_progress_value = -1
-                        bytes_processed = 0
-                        speed_check_interval = 50
-                        
-                        for chunk in response.iter_content(chunk_size=chunk_size):
-                            if is_running is not None and not is_running():
-                                logger.info("下载已被取消")
-                                raise Exception("下载已取消")
-                            
-                            if chunk:
-                                f.write(chunk)
-                                chunk_len = len(chunk)
-                                downloaded_size += chunk_len
-                                chunk_count += 1
-                                bytes_processed += chunk_len
-                                
-                                current_time = time.time()
-                                if chunk_count % 5 == 0 or current_time - last_progress_update >= 0.5:
-                                    if total_size > 0:
-                                        progress = min(99, int((downloaded_size / total_size) * 100))
-                                    else:
-                                        progress = min(99, int(chunk_count / 100))
-                                    
-                                    if progress != last_progress_value or current_time - last_progress_update >= 1.0:
-                                        if progress_callback:
-                                            progress_callback(progress, downloaded_size)
-                                        last_progress_value = progress
-                                        last_progress_update = current_time
-                                        
-                                if chunk_count % speed_check_interval == 0:
-                                    elapsed_time = current_time - start_time
-                                    if elapsed_time > 0:
-                                        speed = bytes_processed / elapsed_time / 1024
-                                        logger.debug(f"下载速度：{speed:.2f} KB/s，进度：{progress}%")
-                                        bytes_processed = 0
-                    
-                    if total_size > 0 and downloaded_size < total_size:
-                        raise requests.exceptions.ChunkedEncodingError(
-                            f"下载不完整：已下载{downloaded_size}字节，应为{total_size}字节"
-                            f"（缺少{total_size - downloaded_size}字节）"
-                        )
-
-                    download_success = True
-                    total_time = time.time() - start_time
-                    if total_time > 0:
-                        average_speed = downloaded_size / total_time / 1024 / 1024
-                        logger.info(f"下载完成，总大小：{downloaded_size/1024/1024:.2f}MB，耗时：{total_time:.2f}秒，平均速度：{average_speed:.2f}MB/s")
-                    else:
-                        logger.info(f"下载完成，总大小：{downloaded_size/1024/1024:.2f}MB")
-                    
-                except (requests.exceptions.ChunkedEncodingError, requests.exceptions.ConnectionError) as e:
-                    download_retry_count += 1
-                    if is_running is not None and not is_running():
-                        raise Exception("下载已取消")
-                    if download_retry_count >= max_download_retries:
-                        logger.error(f"下载失败，已重试{max_download_retries}次：{str(e)}")
-                        raise Exception(f"网络连接中断，下载失败：{str(e)}")
-
-                    if response is not None:
-                        try:
-                            response.close()
-                        except Exception:
-                            pass
-                        response = None
-
-                    wait = 2 ** download_retry_count
-                    logger.warning(f"下载中断，{wait}秒后重试：{str(e)}")
-                    slept = 0
-                    while slept < wait:
-                        if is_running is not None and not is_running():
-                            raise Exception("下载已取消")
-                        time.sleep(min(0.5, wait - slept))
-                        slept += 0.5
-
-                    if os.path.exists(temp_path):
-                        downloaded_size = os.path.getsize(temp_path)
-                        logger.info(f"已下载{downloaded_size}字节，尝试断点续传")
-                    
-                    headers['Range'] = f'bytes={downloaded_size}-'
-                    mode = 'ab'
-                    
-                    try:
-                        response = session.get(url, stream=True, headers=headers, timeout=(15, 30))
-                        logger.info(f"断点续传响应状态码：{response.status_code}")
-
-                        if response.status_code == 206:
-                            _cr = response.headers.get('content-range', '')
-                            if '/' in _cr:
-                                try:
-                                    total_size = int(_cr.split('/')[-1])
-                                    logger.info(f"断点续传：完整文件大小应为{total_size}字节")
-                                except (ValueError, TypeError):
-                                    pass
-
-                        if response.status_code == 416:
-                            _local = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
-                            response.close()
-                            response = None
-                            if total_size > 0 and _local >= total_size:
-                                logger.info("文件已下载完成")
-                                downloaded_size = _local
-                                download_success = True
-                                break
-                            raise Exception(
-                                f"断点续传被拒绝(416)：本地{_local}字节，"
-                                f"应为{total_size}字节"
-                            )
-
-                        response.raise_for_status()
-                    except Exception as retry_e:
-                        logger.error(f"断点续传请求失败：{str(retry_e)}")
-                        if download_retry_count >= max_download_retries:
-                            raise Exception(f"断点续传失败：{str(retry_e)}")
-            if response is not None:
-                try:
-                    response.close()
-                except Exception:
-                    pass
-                response = None
-
-            if not download_success or downloaded_size <= 0:
-                raise Exception("下载未完成：未获取到有效数据")
-            if total_size > 0 and downloaded_size < total_size:
-                raise Exception(
-                    f"下载不完整：已下载{downloaded_size}字节，应为{total_size}字节"
-                )
-            _actual_size = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
-            if total_size > 0 and _actual_size < total_size:
-                raise Exception(
-                    f"临时文件不完整：{_actual_size}字节，应为{total_size}字节"
-                )
-
-            if progress_callback:
-                progress_callback(100, downloaded_size)
-            
             if file_type in ["video", "audio"]:
                 is_encrypted, encryption_type = self._check_encryption(temp_path)
                 if is_encrypted:
@@ -8496,6 +7818,8 @@ class BilibiliParser:
                     actual_save_path = os.path.join(save_path, os.path.basename(temp_path))
                 else:
                     actual_save_path = save_path
+                if os.path.abspath(actual_save_path) == os.path.abspath(temp_path):
+                    return temp_path
                 if os.path.exists(actual_save_path):
                     max_retries = 3
                     for attempt in range(max_retries):
@@ -9092,6 +8416,22 @@ class BilibiliParser:
 
     def _check_encryption(self, video_path):
         try:
+            key = (os.path.abspath(video_path), os.path.getsize(video_path), os.path.getmtime(video_path))
+        except OSError:
+            return self._check_encryption_uncached(video_path)
+        cache = getattr(self, '_enc_check_cache', None)
+        if cache is None:
+            cache = self._enc_check_cache = {}
+        if key in cache:
+            return cache[key]
+        result = self._check_encryption_uncached(video_path)
+        if len(cache) > 256:
+            cache.clear()
+        cache[key] = result
+        return result
+
+    def _check_encryption_uncached(self, video_path):
+        try:
             if not video_path or not os.path.exists(video_path):
                 logger.error(f"加密检测：文件不存在：{video_path}")
                 return False, ""
@@ -9126,9 +8466,7 @@ class BilibiliParser:
                     result = run_no_window(cmd, timeout=30, text=False)
                     stdout = result.stdout.decode('utf-8', errors='replace')
                     stderr = result.stderr.decode('utf-8', errors='replace')
-                    logger.info(f"加密检测：ffprobe返回码={result.returncode}")
-                    logger.info(f"加密检测：ffprobe stdout={stdout}")
-                    logger.info(f"加密检测：ffprobe stderr={stderr}")
+                    logger.debug(f"加密检测：ffprobe返回码={result.returncode}")
 
                     decode_errors = ['error while decoding', 'top block unavailable',
                                      'Could not open codec', 'Decrypting not allowed']
@@ -9160,7 +8498,6 @@ class BilibiliParser:
 
             with open(video_path, 'rb') as f:
                 header = f.read(256)
-                logger.info(f"加密检测：文件头前256字节={header[:256].hex()}")
 
                 if header.startswith(b'RDM'):
                     logger.warning("加密检测：检测到RDM加密")
@@ -9936,7 +9273,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
         return "full_gpu", "默认支持"
 
-    def merge_media(self, video_path, audio_path, output_path, kid=None, target_codecid=0, actual_codecid=0, audio_quality=None, video_process_mode='copy'):
+    def merge_media(self, video_path, audio_path, output_path, kid=None, target_codecid=0, actual_codecid=0, audio_quality=None, video_process_mode='copy', progress_callback=None):
+        gpu_mode = "off"
+        gpu_type = None
         import os
         import shutil
         try:
@@ -9964,24 +9303,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 logger.info(f"音频转码：用户设置了{label}音频质量，目标码率={bitrate_k}")
                 return ['-c:a', 'aac', '-b:a', bitrate_k, '-ar', '44100', '-ac', '2']
 
-            import time
-            try:
-                merge_temp_dir = get_safe_temp_dir(
-                    os.path.dirname(os.path.abspath(__file__)), "temp",
-                    cache_dir=None,
-                    prefer_dir=os.path.dirname(os.path.abspath(output_path)),
-                )
-            except Exception:
-                merge_temp_dir = self.safe_temp_dir
-            if not merge_temp_dir:
-                merge_temp_dir = self.safe_temp_dir
-            output_has_non_ascii = has_non_ascii(output_path)
-            merge_temp_output = None
-
-            _safe_name = f"bili_merge_{int(time.time() * 1000) % 100000000}.mp4"
-            if output_has_non_ascii:
-                merge_temp_output = os.path.join(merge_temp_dir, _safe_name)
-                logger.info(f"输出路径含非ASCII字符，使用安全临时路径合并：{merge_temp_output}")
+            # Windows supports Unicode paths. Write directly to avoid a cross-volume move.
+            output_path = os.path.abspath(output_path)
+            os.makedirs(os.path.dirname(output_path), exist_ok=True)
+            merge_temp_output = output_path
             
             decrypted_video_path = video_path
             decrypted_audio_path = audio_path
@@ -10101,21 +9426,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             logger.debug(f"使用的ffmpeg路径：{ffmpeg_exec}")
             
-            if output_has_non_ascii:
-                pass
-            else:
-                merge_temp_output = output_path
+            merge_temp_output = output_path
             
-            video_codec = self._get_video_codec(decrypted_video_path, ffmpeg_exec)
+            output_ext = os.path.splitext(output_path)[1].lower()
+            fast_copy = (video_process_mode == 'copy' and not is_encrypted
+                         and output_ext in ('.mp4', '.mov', '.m4v', '.mkv'))
+            video_codec = 'copy' if fast_copy else self._get_video_codec(decrypted_video_path, ffmpeg_exec)
             logger.info(f"视频编码：{video_codec}")
 
-            video_bitrate = self._get_video_bitrate(decrypted_video_path, ffmpeg_exec)
+            video_bitrate = 0 if fast_copy else self._get_video_bitrate(decrypted_video_path, ffmpeg_exec)
             adaptive_crf = self._get_adaptive_crf(video_bitrate)
 
-            output_ext = os.path.splitext(output_path)[1].lower()
             is_amv = output_ext == '.amv'
 
-            need_drm_repack = encryption_type is not None
+            need_drm_repack = bool(encryption_type) and is_encrypted
             need_format_convert = is_amv
             if output_ext == '.avi' and video_codec in ('hevc', 'av1', 'h265', 'vp9'):
                 need_format_convert = True
@@ -10142,7 +9466,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if video_codec == 'unknown':
                 logger.warning("无法检测视频编码，将转换为H.264以确保兼容性")
 
-            gpu_acceleration = self.config.get_app_setting("gpu_acceleration", False) if self.config else False
+            gpu_acceleration = bool(not fast_copy and self.config and self.config.get_app_setting("gpu_acceleration", False))
             gpu_type = None
             logger.info(f"[GPU诊断] gpu_acceleration配置值={gpu_acceleration}, self.config存在={self.config is not None}")
             if gpu_acceleration:
@@ -10239,7 +9563,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 need_conversion = False
                 need_format_convert = False
                 _audio_args = ['-c:a', 'copy']
-                logger.info("复制数据流模式：音视频直接copy封装，GPU加速解码（如可用）")
+                logger.info("复制数据流模式：直接封装音视频")
 
             src_kbps = (video_bitrate // 1000) if video_bitrate else 0
             _reencode_target_kbps = max(int(src_kbps * 1.25), 800) if src_kbps > 0 else 1000
@@ -10276,39 +9600,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             else:
                 _video_args = ['-c:v', 'copy']
                 if _force_copy:
-                    logger.info(f"视频复制模式（用户选择）：保持B站原始数据流({src_kbps}kbps)，速度最快")
+                    logger.info(f"视频复制模式：保留原始数据流")
                 else:
                     logger.info(f"视频copy模式：保持原始编码({video_codec})")
 
+            is_pure_copy = _force_copy or (_video_args == ['-c:v', 'copy'])
             if decrypted_audio_path:
                 if not need_conversion and not is_amv:
-                    _is_copy = (_video_args == ['-c:v', 'copy'])
+                    _is_copy = is_pure_copy
                     _v_mode = "copy(原始编码)" if _is_copy else ("转码" if need_video_transcode else "重编码")
+                    _audio_copy = (_audio_args == ['-c:a', 'copy'])
 
-                    _hwaccel_args = []
-                    if _is_copy and gpu_mode in ("full_gpu", "encode_only") and gpu_type:
-                        gpu_params = _gpu_encode_args(video_bitrate)
-                        if gpu_params and 'hwaccel' in gpu_params:
-                            _hwaccel_args = gpu_params['hwaccel']
-                            _v_mode = f"copy+GPU加速解码({gpu_type})"
-                            logger.info(f"复制数据流+GPU加速解码：使用{gpu_type} hwaccel加速读取，输出直接copy")
-
-                    logger.info(f"智能合并：视频{_v_mode}，音频{'转码' if _audio_args != ['-c:a', 'copy'] else 'copy'}")
-                    cmd = [
-                        ffmpeg_exec,
-                    ] + _hwaccel_args + [
-                        '-i', decrypted_video_path,
-                        '-i', decrypted_audio_path,
-                    ] + _video_args + _audio_args + [
-                    ]
-                    if output_ext in ('.mp4', '.mov', '.m4v', '.3gp'):
+                    logger.info(f"智能合并：视频{_v_mode}，音频{'转码' if not _audio_copy else 'copy'}")
+                    # Stream copy does NOT decode frames: never pass -hwaccel here.
+                    cmd = [ffmpeg_exec, '-i', decrypted_video_path, '-i', decrypted_audio_path] + _video_args + _audio_args
+                    faststart = (not _is_copy) or bool(self.config and self.config.get_app_setting('mp4_faststart', False))
+                    if faststart and output_ext in ('.mp4', '.mov', '.m4v', '.3gp'):
                         cmd.extend(['-movflags', '+faststart'])
-                    cmd.extend([
-                        '-shortest',
-                        '-loglevel', 'error',
-                        '-y',
-                        merge_temp_output
-                    ])
+                    if not (_is_copy and _audio_copy):
+                        # -shortest in copy mode drops tail frames and slows muxing; only use for transcode.
+                        cmd.append('-shortest')
+                    cmd.extend(['-loglevel', 'error', '-y', merge_temp_output])
                     logger.info(f"[合并] 智能合并命令(视频{_v_mode})")
                 elif is_amv:
                     cmd = [
@@ -10391,26 +9703,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         merge_temp_output
                     ]
                 elif not need_conversion and not is_amv and not need_video_transcode:
-                    _is_copy = (_video_args == ['-c:v', 'copy'])
-
-                    _hwaccel_args_noaudio = []
-                    if _is_copy and gpu_mode in ("full_gpu", "encode_only") and gpu_type:
-                        gpu_params = _gpu_encode_args(video_bitrate)
-                        if gpu_params and 'hwaccel' in gpu_params:
-                            _hwaccel_args_noaudio = gpu_params['hwaccel']
-                            logger.info(f"复制数据流+GPU加速解码(无音频轨)：使用{gpu_type} hwaccel")
-
+                    _is_copy = is_pure_copy
                     logger.info(f"智能合并（无音频轨）：视频{'重编码' if not _is_copy else 'copy'}")
-                    cmd = [
-                        ffmpeg_exec,
-                    ] + _hwaccel_args_noaudio + [
-                        '-i', decrypted_video_path,
-                    ] + _video_args + [
-                        '-movflags', '+faststart',
-                        '-loglevel', 'error',
-                        '-y',
-                        merge_temp_output
-                    ]
+                    cmd = [ffmpeg_exec, '-i', decrypted_video_path] + _video_args
+                    if (not _is_copy or (self.config and self.config.get_app_setting('mp4_faststart', False))) and output_ext in ('.mp4', '.mov', '.m4v', '.3gp'):
+                        cmd.extend(['-movflags', '+faststart'])
+                    cmd.extend(['-loglevel', 'error', '-y', merge_temp_output])
                 elif gpu_mode in ("full_gpu", "encode_only") and not need_video_transcode and not need_conversion:
                     if gpu_mode == "full_gpu":
                         logger.info(f"GPU加速已启用({gpu_type})，全GPU编解码(无音频轨)")
@@ -10461,15 +9759,36 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             logger.debug(f"执行ffmpeg命令：{' '.join(cmd)}")
             
             try:
-                result = subprocess.run(
-                    cmd,
-                    check=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    stdin=subprocess.PIPE,
-                    shell=False,
-                    **subprocess_low_priority_kwargs()
-                )
+                # Use normal priority (not BELOW_NORMAL, which also lowers Windows I/O priority).
+                if progress_callback:
+                    # Read progress separately from diagnostics so a full stderr pipe cannot block FFmpeg.
+                    import tempfile
+                    input_size = sum(os.path.getsize(p) for p in (decrypted_video_path, decrypted_audio_path) if p and os.path.exists(p))
+                    command = [cmd[0], '-progress', 'pipe:1', '-nostats', *cmd[1:]]
+                    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+                        command, stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL,
+                        shell=False,
+                        **subprocess_no_window_kwargs()
+                    ) as process:
+                        for line in process.stdout:
+                            key, _, value = line.strip().partition(b'=')
+                            if key == b'total_size' and value.isdigit() and input_size:
+                                progress_callback(min(99.9, 100 * int(value) / input_size))
+                        process.wait()
+                        errors.seek(0)
+                        err_bytes = errors.read()
+                        result = subprocess.CompletedProcess(command, process.returncode, b'', err_bytes)
+                        result.check_returncode()
+                else:
+                    result = subprocess.run(
+                        cmd,
+                        check=True,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        stdin=subprocess.PIPE,
+                        shell=False,
+                        **subprocess_no_window_kwargs()
+                    )
                 logger.debug(f"ffmpeg执行成功，返回码：{result.returncode}")
                 try:
                     stdout = result.stdout.decode('utf-8', errors='ignore')
@@ -10501,9 +9820,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     if os.path.exists(merge_temp_output):
                         try:
                             shutil.move(merge_temp_output, output_path)
-                        except Exception:
-                            pass
-            
+                        except OSError as exc:
+                            return False, f"合并结果移动失败：{exc}"
+            if not os.path.isfile(output_path) or not os.path.getsize(output_path):
+                return False, "合并未生成有效输出文件"
+
             if decrypted_video_path != video_path and os.path.exists(decrypted_video_path):
                 try:
                     os.remove(decrypted_video_path)
@@ -10574,7 +9895,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         stderr=subprocess.PIPE,
                         stdin=subprocess.PIPE,
                         shell=False,
-                        **subprocess_low_priority_kwargs()
+                        **subprocess_no_window_kwargs()
                     )
                     logger.info("CPU编码回退成功")
                     if merge_temp_output and merge_temp_output != output_path and os.path.exists(merge_temp_output):
@@ -10601,8 +9922,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     logger.error(f"CPU编码回退也失败：{str(fallback_e)}")
                     _cleanup_decrypted_files()
                     return False, f"GPU和CPU编码均失败：{str(fallback_e)}"
-            logger.error(f"ffmpeg执行失败：返回码={e.returncode}, 标准错误={e.stderr}, 标准输出={e.stdout}")
-            return False, f"ffmpeg执行失败：{e.stderr}"
+            _err_txt = (e.stderr.decode('utf-8', errors='ignore') if isinstance(e.stderr, bytes) else str(e.stderr or '')).strip()
+            logger.error(f"ffmpeg执行失败：返回码={e.returncode}, 标准错误={_err_txt[:500]}")
+            if merge_temp_output and os.path.isfile(merge_temp_output):
+                try:
+                    os.remove(merge_temp_output)
+                except OSError:
+                    pass
+            _cleanup_decrypted_files()
+            return False, f"ffmpeg执行失败：{_err_txt or f'退出码 {e.returncode}'}"
         except Exception as e:
             logger.error(f"音视频合并失败：{str(e)}", exc_info=True)
             return False, f"音视频合并失败：{str(e)}"
@@ -10695,20 +10023,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 return False, "未找到 ffmpeg"
 
             work_out = dst_path
-            dst_dir = os.path.dirname(os.path.abspath(dst_path))
-            if has_non_ascii(dst_path) or has_non_ascii(dst_dir):
-                try:
-                    safe_dir = get_safe_temp_dir(
-                        os.path.dirname(os.path.abspath(__file__)), "temp",
-                        cache_dir=None, prefer_dir=dst_dir)
-                except Exception:
-                    safe_dir = getattr(self, 'safe_temp_dir', '') or dst_dir
-                if not safe_dir:
-                    safe_dir = dst_dir
-                ext = os.path.splitext(dst_path)[1] or '.tmp'
-                temp_out = os.path.join(
-                    safe_dir, f"bili_pack_{int(time.time() * 1000) % 100000000}{ext}")
-                work_out = temp_out
+            os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
 
             cmd = [ffmpeg_exec, '-loglevel', 'error', '-y', '-i', src_path] \
                 + list(args) + [work_out]
@@ -10820,10 +10135,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     def finalize_video_output(self, src_path, dst_path, video_format='mp4'):
         try:
             fmt = (video_format or 'mp4').strip().lower().lstrip('.')
+            faststart = bool(self.config and self.config.get_app_setting('mp4_faststart', False))
             if fmt in ('mp4', 'm4v'):
-                args = ['-c', 'copy', '-movflags', '+faststart', '-f', 'mp4']
+                args = ['-c', 'copy', '-f', 'mp4'] + (['-movflags', '+faststart'] if faststart else [])
             elif fmt == 'mov':
-                args = ['-c', 'copy', '-movflags', '+faststart', '-f', 'mov']
+                args = ['-c', 'copy', '-f', 'mov'] + (['-movflags', '+faststart'] if faststart else [])
             elif fmt == 'ts':
                 args = ['-c', 'copy', '-f', 'mpegts']
             else:

@@ -891,7 +891,8 @@ def init_dpi_scale():
     _DPI_INITIALIZED = True
     
     try:
-        _config = Config()
+        from config import ConfigLoader
+        _config = ConfigLoader()
         custom_scale = _config.get_app_setting("custom_ui_scale", "")
         if custom_scale:
             val = float(custom_scale)
@@ -946,7 +947,6 @@ version_info = load_version_info()
 
 _BASE_STYLE = """
 
-    /* 全局 */
     QWidget {
         font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
         font-size: 15px;
@@ -1004,7 +1004,6 @@ _BASE_STYLE = """
         color: #9aa4b2;
     }
     QComboBox::drop-down { border: none; width: 26px; }
-    /* 下拉展开列表：原来只有 4px 内边距、条目没有间隔，点开像一块白板 */
     QComboBox QAbstractItemView {
         border: 1px solid #ccd6e4;
         border-radius: 0;
@@ -1047,7 +1046,6 @@ _BASE_STYLE = """
         color: #8f9bad;
         border-color: transparent;
     }
-    /* 次操作：浅蓝底 + 描边，字色保持深色可读 */
     QPushButton[variant="ghost"] {
         background-color: #f4f7fd;
         color: #334155;
@@ -1065,7 +1063,6 @@ _BASE_STYLE = """
         color: #a8b2c1;
         border-color: #e4e9f2;
     }
-    /* 危险操作 */
     QPushButton[variant="danger"] {
         background-color: #f56c6c;
         color: #ffffff;
@@ -1098,7 +1095,6 @@ _BASE_STYLE = """
     }
     QTabBar { qproperty-drawBase: 0; background: transparent; }
     QTabBar::tab {
-        /* 未激活的标签也要看得出"是个标签" */
         background: #eef1f6;
         color: #4b5563;
         border: 1px solid #e0e6ef;
@@ -1752,13 +1748,11 @@ _install_darkify_patch()
 
 
 _WINDOW_CHROME_QSS = """
-    /* 窗口外框：极浅描边 + 12px 圆角 */
     QMainWindow, QDialog {
         border: 1px solid $BORDER;
         border-radius: 12px;
         background-color: $SURFACE;
     }
-    /* 顶栏：低饱和灰蓝，安静耐看；不再是高饱和纯蓝 / 强渐变 */
     #titleBar, QWidget#titleBar {
         background-color: $TITLEBAR_BG;
         border-bottom: 1px solid $TITLEBAR_LINE;
@@ -1772,7 +1766,6 @@ _WINDOW_CHROME_QSS = """
         color: $TEXT;
         letter-spacing: 0.3px;
     }
-    /* Windows 11 风格窗口控制按钮 */
     #minimizeBtn, #maximizeBtn, #closeBtn {
         min-width: 46px;
         max-width: 46px;
@@ -2057,7 +2050,6 @@ def install_soft_combobox_behavior():
 
 _BASE_STYLE_SB = """
 
-    /* 全局 */
     QWidget {
         font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
         font-size: 15px;
@@ -2179,7 +2171,6 @@ _BASE_STYLE_SB = """
         color: $TEXT_DISABLED;
         border-color: transparent;
     }
-    /* 次操作：纯白底 + 浅灰线框，字色深灰；悬停才染上主题色 */
     QPushButton[variant="ghost"] {
         background-color: $SURFACE;
         color: $TEXT_SUB;
@@ -2197,7 +2188,6 @@ _BASE_STYLE_SB = """
         color: $TEXT_DISABLED;
         border-color: $BORDER;
     }
-    /* 危险操作：线框红，避免大面积红块刺眼；悬停才填实 */
     QPushButton[variant="danger"] {
         background-color: $SURFACE;
         color: #e05b5b;
@@ -2216,7 +2206,6 @@ _BASE_STYLE_SB = """
         border-color: $BORDER;
     }
 
-    /* 少量语义色按钮保留，但统一圆角与渐变密度，避免与主色体系割裂 */
     QPushButton#cancelBtn         { background-color: #f56c6c; border-radius: 8px; }
     QPushButton#cancelBtn:hover   { background-color: #e35b5b; }
     QPushButton#hevcBtn           { background-color: #2f80ed; border-radius: 8px; }
@@ -2252,7 +2241,6 @@ _BASE_STYLE_SB = """
         top: -1px; color: $TEXT_DISABLED; }
     QTabBar { qproperty-drawBase: 0; background: transparent; }
     QTabBar::tab {
-        /* 未激活的标签也要看得出"是个标签" */
         background: $SURFACE_ALT;
         color: $TEXT_SUB;
         border: 1px solid $BORDER;
@@ -2300,7 +2288,6 @@ _BASE_STYLE_SB = """
         border-bottom: 1px solid $SURFACE_ALT;
         min-height: 40px;
     }
-    /* 树控件的条目也必须给上下留白 */
     QTreeWidget::item, QTreeView::item {
         padding: 6px 6px;
         min-height: 24px;
@@ -2401,17 +2388,14 @@ _BASE_STYLE_SB = """
         border-radius: 0 0 12px 12px;
     }
 
-    /* 状态文字：安静的中性灰，不抢视觉 */
     QLabel#statusLabel { color: $TEXT_SUB; background: transparent; }
 
-    /* 空状态占位：极淡虚线框，比纯白留空更有"引导感"，又不喧哗 */
     QWidget#emptyState {
         background-color: $SURFACE_ALT;
         border: 1px dashed $BORDER_STRONG;
         border-radius: 12px;
     }
 
-    /* 视频链接解析输入区：极浅底 + 圆角，与功能宫格和内容区分层 */
     QWidget#parseCard {
         background-color: $SURFACE_ALT;
         border: 1px solid $BORDER;
@@ -2419,7 +2403,6 @@ _BASE_STYLE_SB = """
     }
     QWidget#parseCard:hover { border-color: $BRAND_BORDER; }
 
-    /* 主进度条：细、圆头、品牌色渐变 */
     QProgressBar {
         border: none;
         border-radius: 3px;
@@ -3346,6 +3329,31 @@ def load_user_themes():
     return n
 
 
+MODERN_THEME_ID = "community-modern"
+
+
+def create_themed_window(config, task_manager=None, download_manager=None):
+    if config and config.get_app_setting("theme", "style-classic") == MODERN_THEME_ID:
+        try:
+            load_user_themes()
+            info = _THEMES.get(MODERN_THEME_ID)
+            if not info or info.get("ui_style") != "sidebar":
+                raise ValueError("未找到现代侧栏主题包")
+            from ui_modern import COLORS, ModernMainWindow
+            for token in ("BRAND", "BG", "BORDER"):
+                if token in info["tokens"]:
+                    COLORS[token.lower()] = info["tokens"][token]
+            set_theme(MODERN_THEME_ID)
+            window = ModernMainWindow(config, task_manager, download_manager)
+            QTimer.singleShot(2600, lambda: BilibiliDownloader._maybe_show_privacy_consent(window))
+            return window
+        except Exception:
+            logger.exception("现代侧栏加载失败，恢复经典界面")
+            config.set_app_settings({"theme": "style-classic", "ui_style": "classic"})
+            set_theme("style-classic")
+    return BilibiliDownloader(config, task_manager, download_manager)
+
+
 def theme_pack_preview_png(info, width=520, height=180):
     try:
         from PyQt5.QtGui import QPixmap, QPainter, QColor, QFont, QPainterPath
@@ -3595,12 +3603,13 @@ def set_theme(name, config=None, apply_now=True):
     info = _THEMES.get(name)
     if info is None:
         return False
+    if config is not None:
+        settings = {"theme": name}
+        if info.get("ui_style"):
+            settings["ui_style"] = info["ui_style"]
+        if not config.set_app_settings(settings):
+            return False
     if not apply_now:
-        if config is not None:
-            try:
-                config.set_app_setting("theme", name)
-            except Exception:
-                pass
         return True
     try:
         _BRAND_TOKENS.clear()
@@ -3616,15 +3625,12 @@ def set_theme(name, config=None, apply_now=True):
             _UI_STYLE = forced
     except Exception:
         pass
-    if config is not None:
-        try:
-            config.set_app_setting("theme", name)
-        except Exception:
-            pass
     return True
 
 
 def theme_needs_restart(theme_id):
+    if theme_id == MODERN_THEME_ID:
+        return True
     try:
         info = _THEMES.get(theme_id)
         if info is None:
@@ -4661,11 +4667,9 @@ def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
             <script>
                 console.log('验证码页面加载');
                 
-                // 全局变量
                 var captchaObj = null;
                 var handler = null;
                 
-                // 初始化QWebChannel
                 function initWebChannel() {
                     console.log('初始化QWebChannel');
                     if (typeof qt !== 'undefined' && qt.webChannelTransport) {
@@ -4681,30 +4685,25 @@ def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
                     }
                 }
                 
-                // 显示错误信息
                 function showError(message) {
                     var status = document.getElementById('status');
                     status.innerHTML = message;
                     status.className = 'error-message';
                 }
                 
-                // 验证码回调函数
                 function captchaHandler(captchaObj) {
                     console.log('验证码对象创建成功');
                     window.captchaObj = captchaObj;
                     
-                    // 将验证码添加到页面
                     captchaObj.appendTo('#captcha');
                     console.log('验证码添加到页面');
                     
-                    // 验证码准备就绪
                     captchaObj.onReady(function () {
                         console.log('验证码加载完成');
                         document.getElementById('wait').style.display = 'none';
                         document.getElementById('status').innerHTML = '验证码加载完成，请完成验证';
                     });
                     
-                    // 验证成功
                     captchaObj.onSuccess(function () {
                         console.log('验证码验证成功');
                         var video_info = captchaObj.getValidate();
@@ -4712,7 +4711,6 @@ def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
                         
                         if (video_info) {
                             console.log('验证结果完整');
-                            // 构造验证结果对象
                             var validateResult = {
                                 validate: video_info.geetest_validate,
                                 seccode: video_info.geetest_seccode,
@@ -4734,19 +4732,16 @@ def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
                         }
                     });
                     
-                    // 验证错误
                     captchaObj.onError(function (err) {
                         console.error('验证码错误:', err);
                         showError('验证码加载失败，请刷新重试');
                     });
                     
-                    // 验证码关闭
                     captchaObj.onClose(function () {
                         console.log('验证码关闭');
                     });
                 }
                 
-                // 初始化验证码
                 function initGeetestCaptcha() {
                     console.log('初始化极验验证码');
                     
@@ -4758,27 +4753,22 @@ def show_captcha_dialog(gt, challenge, callback, parent=None, parser=None):
                     
                     console.log('调用initGeetest');
                     initGeetest({
-                        // 必须参数
                         gt: '__GT__',
                         challenge: '__CHALLENGE__',
                         offline: false,
                         new_captcha: true,
                         
-                        // 可选参数
                         product: 'popup',
                         width: '300px',
                         https: true
                     }, captchaHandler);
                 }
                 
-                // 页面加载完成后初始化
                 window.onload = function() {
                     console.log('页面加载完成');
                     
-                    // 先初始化WebChannel
                     initWebChannel();
                     
-                    // 然后初始化验证码
                     setTimeout(function() {
                         initGeetestCaptcha();
                     }, 100);
@@ -6418,6 +6408,7 @@ class FloatingBall(QWidget):
             pass
 
     def _update_episode_progress_impl(self, task_id, ep_index, progress, status):
+        task_key = f"{task_id}_ep{ep_index}"
         show_speed = self.parent.config.get_app_setting("show_download_speed", True)
         if not show_speed:
             status = re.sub(r'\s*\([^)]*B/s\)', '', status)
@@ -6576,12 +6567,64 @@ import webbrowser as _webbrowser
 
 QQ_GROUP_LINK = "https://qm.qq.com/q/FuEDO9DXmG"
 
-def copy_logs_for_support():
-    try:
-        from logger_config import copy_logs_to_clipboard
-        return copy_logs_to_clipboard()
-    except Exception:
-        return False
+def _export_support_logs(parent, button=None, copy=False, on_saved=None):
+    from PyQt5.QtCore import QStandardPaths
+    from logger_config import package_logs, _copy_path_to_clipboard
+    from platform_utils import reveal_in_file_manager
+
+    output = None
+    if not copy:
+        folder = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or os.path.expanduser('~')
+        # Qt 对话框允许界面心跳继续运行，避免等待用户另存时被判为卡死。
+        dialog = QFileDialog(parent, "导出日志")
+        dialog.setOption(QFileDialog.DontUseNativeDialog, True)
+        dialog.setAcceptMode(QFileDialog.AcceptSave)
+        dialog.setDirectory(folder)
+        dialog.setNameFilter("ZIP 文件 (*.zip)")
+        dialog.setDefaultSuffix("zip")
+        dialog.selectFile(time.strftime("logs_%Y%m%d_%H%M%S.zip"))
+        if not dialog.exec_():
+            return
+        output = dialog.selectedFiles()[0]
+    if button:
+        original = button.text()
+        button.setEnabled(False)
+        button.setText("打包中...")
+
+    def done(path, error):
+        if button:
+            try:
+                button.setText(original)
+                button.setEnabled(True)
+            except RuntimeError:
+                return
+        if not path:
+            QMessageBox.warning(parent, "日志导出失败", error or "没有可用日志，请复现问题后重试。")
+            return
+        if on_saved:
+            on_saved()
+        if copy and _copy_path_to_clipboard(path):
+            if parent:
+                parent.show_notification("日志压缩包已复制，可直接粘贴发送", "success")
+            else:
+                windows_notify("日志已复制", "压缩包已复制到剪贴板，可直接粘贴发送")
+            return
+        message = ("复制失败，压缩包已保存到" if copy else "日志已导出到") + path
+        if not reveal_in_file_manager(path, select=True) or copy:
+            QMessageBox.information(parent, "日志已保存", message)
+        elif parent:
+            parent.show_notification(message, "success")
+
+    def worker():
+        try:
+            path = package_logs(output)
+            run_on_main_thread(lambda: done(path, None))
+        except Exception as exc:
+            logger.exception("日志打包失败")
+            run_on_main_thread(lambda error=str(exc): done(None, error))
+
+    threading.Thread(target=worker, daemon=True).start()
+
 
 def join_support_group():
     try:
@@ -6763,23 +6806,7 @@ def windows_notify_with_actions(title, message):
             pass
     actions = [("joingroup", "加入交流群", _join_group, "foreground")]
     def _copy_log_file():
-        try:
-            def _worker():
-                try:
-                    from logger_config import package_logs
-                    log_file = package_logs()
-                    if log_file and os.path.exists(log_file):
-                        abs_log = os.path.abspath(log_file)
-                        subprocess.Popen(
-                            ["powershell", "-Sta", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-                             "-Command", "Get-Item '" + abs_log.replace("'", "''") + "' | Set-Clipboard"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            **subprocess_no_window_kwargs())
-                except Exception:
-                    pass
-            threading.Thread(target=_worker, daemon=True).start()
-        except Exception:
-            pass
+        run_on_main_thread(lambda: _export_support_logs(None, copy=True))
     actions.insert(0, ("copylogs", "一键复制日志", _copy_log_file, "foreground"))
     return _winrt_toast(title, message, actions,
                         attribution="B站视频下载工具",
@@ -8959,14 +8986,55 @@ class VideoToolWindow(BaseWindow):
         self.info_table.clear()
         self.status_label.setText("就绪")
 
+    def _probe_gpu_encoders(self):
+        cached = getattr(self, '_gpu_enc_cache', None)
+        if cached is not None:
+            return cached
+        import subprocess as _sp
+        found = {'h264': None, 'hevc': None}
+        ffmpeg = self._resolve_media_tool("ffmpeg")
+        candidates = [
+            ('h264', 'h264_nvenc'), ('h264', 'h264_qsv'), ('h264', 'h264_amf'),
+            ('hevc', 'hevc_nvenc'), ('hevc', 'hevc_qsv'), ('hevc', 'hevc_amf'),
+        ]
+        try:
+            listing = _sp.run([ffmpeg, '-hide_banner', '-encoders'], stdout=_sp.PIPE, stderr=_sp.PIPE, timeout=6, **subprocess_no_window_kwargs()).stdout.decode('utf-8', 'ignore')
+        except Exception:
+            listing = ''
+        for kind, enc in candidates:
+            if found[kind] is not None or (listing and enc not in listing):
+                continue
+            try:
+                r = _sp.run(
+                    [ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=1', '-frames:v', '1', '-c:v', enc, '-f', 'null', '-'],
+                    stdout=_sp.PIPE, stderr=_sp.PIPE, stdin=_sp.PIPE, timeout=6, **subprocess_no_window_kwargs()
+                )
+                if r.returncode == 0:
+                    found[kind] = enc
+            except Exception:
+                continue
+        self._gpu_enc_cache = found
+        return found
+
     def _on_gpu_changed(self, state):
         use_gpu = state == Qt.Checked
+        if not use_gpu:
+            return
         current_video = self.video_codec_combo.currentText()
-        if use_gpu:
-            if "264" in current_video:
-                self.video_codec_combo.setCurrentIndex(0)
-            elif "265" in current_video:
-                self.video_codec_combo.setCurrentIndex(1)
+        encs = self._probe_gpu_encoders()
+        if not (encs.get('h264') or encs.get('hevc')):
+            self.gpu_checkbox.blockSignals(True)
+            self.gpu_checkbox.setChecked(False)
+            self.gpu_checkbox.blockSignals(False)
+            QMessageBox.information(self, "GPU 硬件加速", "未检测到当前显卡可用的硬件编码器（NVENC / QSV / AMF），将使用 CPU 编码。")
+            return
+        # Select a real codec entry (index 0 is "复制数据流" — never use it for GPU encode)
+        if "265" in current_video and encs.get('hevc'):
+            idx = self.video_codec_combo.findText("H.265")
+        else:
+            idx = self.video_codec_combo.findText("H.264")
+        if idx >= 0:
+            self.video_codec_combo.setCurrentIndex(idx)
 
     def _on_video_codec_changed(self, text):
         is_copy = "复制数据流" in text or "copy" in text.lower()
@@ -9186,7 +9254,7 @@ class VideoToolWindow(BaseWindow):
             pass
         return name
 
-    def _build_ffmpeg_cmd(self, file_info, output_path):
+    def _build_ffmpeg_cmd(self, file_info, output_path, allow_gpu=True):
         cmd = []
         cmd.append(self._resolve_media_tool("ffmpeg"))
 
@@ -9205,20 +9273,23 @@ class VideoToolWindow(BaseWindow):
         is_video_copy = "复制数据流" in video_codec_text or "copy" in video_codec_text.lower()
         is_audio_copy = "复制数据流" in audio_codec_text or "copy" in audio_codec_text.lower()
 
-        use_gpu = self.gpu_checkbox.isChecked() and not is_video_copy
+        use_gpu = allow_gpu and self.gpu_checkbox.isChecked() and not is_video_copy
+        chosen_hw = None
+        if use_gpu:
+            encs = self._probe_gpu_encoders()
+            if "265" in video_codec_text or "hevc" in video_codec_text.lower():
+                chosen_hw = encs.get('hevc')
+            else:
+                chosen_hw = encs.get('h264')
+            if chosen_hw is None:
+                use_gpu = False
 
         if is_video_copy:
             cmd.extend(['-c:v', 'copy'])
-        elif use_gpu:
-            if "264" in video_codec_text or "h.264" in video_codec_text.lower():
-                cmd.extend(['-c:v', 'h264_nvenc'])
-            elif "265" in video_codec_text or "hevc" in video_codec_text.lower():
-                cmd.extend(['-c:v', 'hevc_nvenc'])
-            elif "av1" in video_codec_text.lower():
-                cmd.extend(['-c:v', 'av1_nvenc'])
-            else:
-                cmd.extend(['-c:v', 'h264_nvenc'])
+        elif use_gpu and chosen_hw:
+            cmd.extend(['-c:v', chosen_hw])
         else:
+            use_gpu = False
             if "264" in video_codec_text or "h.264" in video_codec_text.lower():
                 cmd.extend(['-c:v', 'libx264'])
             elif "265" in video_codec_text or "hevc" in video_codec_text.lower():
@@ -9233,12 +9304,17 @@ class VideoToolWindow(BaseWindow):
                 cmd.extend(['-c:v', 'libx264'])
 
         mode_text = self.bitrate_mode_combo.currentText()
-        is_nvenc = use_gpu and not is_video_copy
+        is_nvenc = bool(chosen_hw and chosen_hw.endswith('_nvenc') and use_gpu and not is_video_copy)
         if not is_video_copy:
             if "CRF" in mode_text:
                 crf_val = self.crf_spinbox.value()
                 if is_nvenc:
                     cmd.extend(['-rc', 'vbr', '-cq', str(crf_val), '-qmin', str(max(crf_val - 5, 10)), '-qmax', str(min(crf_val + 19, 51))])
+                elif use_gpu:
+                    # QSV/AMF do not support x264 -crf; fall back to VBR target bitrate safely
+                    cmd.extend(['-b:v', f'{self.target_bitrate.value()}k'])
+                elif "vp9" in video_codec_text.lower():
+                    cmd.extend(['-crf', str(crf_val), '-b:v', '0'])
                 else:
                     cmd.extend(['-crf', str(crf_val)])
             elif "CBR" in mode_text or "VBR" in mode_text:
@@ -9390,11 +9466,47 @@ class VideoToolWindow(BaseWindow):
                 base_name = base_name.rsplit('_converted', 1)[0] if '_converted' in base_name else base_name
                 output_filename = f"{base_name}_converted.{output_ext}"
                 output_path = os.path.join(self.output_dir, output_filename)
+                # Never overwrite the input during conversion.
+                src_abs = os.path.normcase(os.path.abspath(file_info['path']))
+                n_idx = 2
+                while os.path.normcase(os.path.abspath(output_path)) == src_abs:
+                    output_filename = f"{base_name}_converted_{n_idx}.{output_ext}"
+                    output_path = os.path.join(self.output_dir, output_filename)
+                    n_idx += 1
 
-                cmd = self._build_ffmpeg_cmd(file_info, output_path)
+                import uuid as _uuid
+                partial_path = os.path.join(self.output_dir, f".bili_conv_{_uuid.uuid4().hex}.{output_ext}")
+                cmd = self._build_ffmpeg_cmd(file_info, partial_path, allow_gpu=True)
+                cpu_cmd = self._build_ffmpeg_cmd(file_info, partial_path, allow_gpu=False)
                 self._log(f"命令: {' '.join(cmd)}")
 
-                success = self._run_ffmpeg(cmd, file_info.get('duration', 0))
+                dur = file_info.get('duration', 0)
+                success = self._run_ffmpeg(cmd, dur)
+                if not success and cmd != cpu_cmd and not self.cancel_requested and not self._closing:
+                    self._log("硬件编码失败，自动使用 CPU 编码重试...")
+                    if os.path.isfile(partial_path):
+                        try:
+                            os.remove(partial_path)
+                        except OSError:
+                            pass
+                    success = self._run_ffmpeg(cpu_cmd, dur)
+
+                if success and not (os.path.isfile(partial_path) and os.path.getsize(partial_path) > 0):
+                    self._log("转换未生成有效文件")
+                    success = False
+                if success:
+                    try:
+                        if os.path.exists(output_path):
+                            os.remove(output_path)
+                        os.replace(partial_path, output_path)
+                    except OSError as _mv_e:
+                        self._log(f"写入目标文件失败: {_mv_e}")
+                        success = False
+                if os.path.isfile(partial_path):
+                    try:
+                        os.remove(partial_path)
+                    except OSError:
+                        pass
 
                 if success:
                     self._log(f"[完成] 转换完成: {output_filename}")
@@ -10116,7 +10228,7 @@ class SignalEmitter(QObject):
     show_debug_window = pyqtSignal(str, str, str)
     same_task_exists = pyqtSignal(dict)
     show_space_videos = pyqtSignal(dict, dict)
-    avatar_loaded = pyqtSignal(bytes)
+    avatar_loaded = pyqtSignal(str, bytes)
     network_test_result = pyqtSignal(bool, str)
     folders_loaded = pyqtSignal(list)
     folder_content_loaded = pyqtSignal(list)
@@ -11578,9 +11690,7 @@ class DebugWindow(QWidget):
         main_layout.addLayout(btn_layout)
 
     def _on_support_copy(self):
-        ok = copy_logs_for_support()
-        self.show_notification("日志已复制到剪贴板" if ok else "日志打包失败，请到设置中手动打包日志",
-                               "success" if ok else "error")
+        _export_support_logs(self, self.copy_support_btn, copy=True)
 
     def _on_support_join(self):
         join_support_group()
@@ -13818,7 +13928,8 @@ border-radius: 0;
                     except Exception:
                         pass
 
-            def on_cover_loaded(img_data):
+            def on_cover_loaded(img_data, cover_label=cover_label, cover_url=cover_url,
+                                target_w=target_w, target_h=target_h, use_crop=use_crop, _retry=_retry):
                 _ok = False
                 try:
                     if img_data:
@@ -14195,11 +14306,15 @@ class TaskManagerWindow(BaseWindow):
         self.download_manager = download_manager
         self.config = config
         self.batch_windows = {}
+        self._progress_rows = {}
+        self._checked_ids = set()
         self.init_ui()
         if hasattr(self.download_manager, 'task_status_changed'):
             self.download_manager.task_status_changed.connect(self.refresh_task_list)
         if hasattr(self.download_manager, 'task_added'):
             self.download_manager.task_added.connect(self.refresh_task_list)
+        if hasattr(self.download_manager, 'episode_progress_updated'):
+            self.download_manager.episode_progress_updated.connect(self._update_task_row)
         self.refresh_task_list()
 
     def init_ui(self):
@@ -14295,6 +14410,7 @@ class TaskManagerWindow(BaseWindow):
         content_layout.addWidget(title_label)
 
         self.task_list = QListWidget()
+        self.task_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.task_list.setSelectionMode(QListWidget.ExtendedSelection)
         self.task_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.task_list.customContextMenuRequested.connect(self._show_list_context_menu)
@@ -14339,8 +14455,8 @@ class TaskManagerWindow(BaseWindow):
         """))
         content_layout.addWidget(self.task_list, stretch=1)
 
-        btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(scale(12))
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(scale(10))
         btn_style_primary = scale_style("QPushButton { background-color: #3b82f6; color: white; padding: 6px 16px; border-radius: 0; font-size: 15px; font-weight: 500; min-height: 32px; border: none; } QPushButton:hover { background-color: #2563eb; } QPushButton:pressed { background-color: #1d4ed8; }")
         btn_style_danger = scale_style("QPushButton { background-color: #ef4444; color: white; padding: 6px 16px; border-radius: 0; font-size: 15px; font-weight: 500; min-height: 32px; border: none; } QPushButton:hover { background-color: #dc2626; } QPushButton:pressed { background-color: #b91c1c; }")
         btn_style_secondary = scale_style("QPushButton { background-color: #f1f5f9; color: #475569; padding: 6px 16px; border-radius: 0; font-size: 15px; font-weight: 500; min-height: 32px; border: 1px solid #e6eaf2; } QPushButton:hover { background-color: #e6eaf2; } QPushButton:pressed { background-color: #cbd5e1; }")
@@ -14397,28 +14513,66 @@ class TaskManagerWindow(BaseWindow):
         self.close_btn.setMinimumHeight(scale(36))
         self.close_btn.setMinimumWidth(scale(80))
         self.close_btn.clicked.connect(self.custom_close)
-        btn_layout.addWidget(self.refresh_btn)
-        btn_layout.addWidget(self.clear_completed_btn)
-        btn_layout.addWidget(self.batch_delete_btn)
-        btn_layout.addWidget(self.select_all_btn)
-        btn_layout.addWidget(self.deselect_all_btn)
-        btn_layout.addWidget(self.confirm_delete_btn)
-        btn_layout.addStretch(1)
-        btn_layout.addWidget(self.close_btn)
-        content_layout.addLayout(btn_layout)
-        
+        for _r, _c, _b in (
+            (0, 0, self.refresh_btn), (0, 1, self.clear_completed_btn),
+            (0, 2, self.batch_delete_btn), (0, 3, self.close_btn),
+            (1, 0, self.select_all_btn), (1, 1, self.deselect_all_btn),
+            (1, 2, self.confirm_delete_btn),
+        ):
+            btn_grid.addWidget(_b, _r, _c)
+            for _col in range(4):
+                btn_grid.setColumnStretch(_col, 1)
+        content_layout.addLayout(btn_grid)
+
         self.show_checkboxes = False
         self.checkbox_map = {}
-        
+
         main_layout.addWidget(content_widget)
 
         self.refresh_task_list()
-        
+
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh_task_list)
-        self.timer.start(5000)
+        self.timer.timeout.connect(self._on_poll_timer)
+        self.timer.start(1500)
+
+    def _on_poll_timer(self):
+        if self.isVisible() and not self.show_checkboxes:
+            self.refresh_task_list()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_task_list()
+        if hasattr(self, 'timer') and not self.timer.isActive():
+            self.timer.start(1500)
+
+    def hideEvent(self, event):
+        if hasattr(self, 'timer'):
+            self.timer.stop()
+        super().hideEvent(event)
+
+    def _on_task_check_changed(self, task_id, checked):
+        tid = str(task_id)
+        if checked:
+            self._checked_ids.add(tid)
+        else:
+            self._checked_ids.discard(tid)
+
+    def _update_task_row(self, task_id, *_):
+        if not self.isVisible() or str(task_id) not in self._progress_rows:
+            return
+        task = self.task_manager.get_task(task_id)
+        if task:
+            try:
+                value = max(0.0, min(100.0, float(task.get("progress") or 0)))
+            except (TypeError, ValueError):
+                value = 0.0
+            bar, label = self._progress_rows[str(task_id)]
+            bar.setValue(round(value * 10))
+            label.setText(f"{value:.1f}%")
+            bar.setToolTip(task.get("progress_text", "") or "")
 
     def refresh_task_list(self):
+        self._progress_rows = {}
         current_scroll_pos = self.task_list.verticalScrollBar().value()
         current_selection = None
         if self.task_list.currentItem():
@@ -14481,12 +14635,15 @@ class TaskManagerWindow(BaseWindow):
         
         for task in tasks:
             task_id = task.get("id")
-            title = task.get("title", "未知视频")
+            title = str(task.get("title") or "未知视频")
             status = task.get("status", "未知")
-            progress = task.get("progress", 0)
-            save_path = task.get("save_path", "")
-            url = task.get("url", "")
-            error_message = task.get("error_message", "")
+            try:
+                progress = max(0.0, min(100.0, float(task.get("progress", 0) or 0)))
+            except (TypeError, ValueError):
+                progress = 0.0
+            save_path = str(task.get("save_path") or "")
+            url = str(task.get("url") or "")
+            error_message = str(task.get("error_message") or "")
             
             status_color = status_color_map.get(status, "#94a3b8")
             status_text = status_map.get(status, "未知")
@@ -14514,6 +14671,8 @@ class TaskManagerWindow(BaseWindow):
             item_widget.setContextMenuPolicy(Qt.CustomContextMenu)
             item_widget.customContextMenuRequested.connect(lambda pos, t=task: self._show_task_context_menu(t))
             item_widget.setToolTip("双击查看详情，右键更多操作")
+            item_widget.setMinimumWidth(0)
+            item_widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             
             card_layout = QVBoxLayout(item_widget)
             card_layout.setContentsMargins(scale(16), scale(14), scale(16), scale(14))
@@ -14525,6 +14684,10 @@ class TaskManagerWindow(BaseWindow):
             if self.show_checkboxes:
                 checkbox = QCheckBox()
                 checkbox.setMinimumSize(scale(20), scale(20))
+                checkbox.blockSignals(True)
+                checkbox.setChecked(str(task_id) in self._checked_ids)
+                checkbox.blockSignals(False)
+                checkbox.toggled.connect(lambda st, tid=task_id: self._on_task_check_changed(tid, st))
                 header_layout.addWidget(checkbox)
                 self.checkbox_map[task_id] = checkbox
             
@@ -14537,6 +14700,8 @@ class TaskManagerWindow(BaseWindow):
             title_label = QLabel(title)
             title_label.setStyleSheet(scale_style("font-weight: 600; font-size: 15px; color: #1e293b;"))
             title_label.setWordWrap(True)
+            title_label.setMinimumWidth(0)
+            title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             header_layout.addWidget(title_label, stretch=1)
             
             if task_type:
@@ -14562,12 +14727,12 @@ class TaskManagerWindow(BaseWindow):
             
             progress_layout = QHBoxLayout()
             progress_layout.setSpacing(scale(10))
-            progress_pct = QLabel(f"{progress}%")
-            progress_pct.setStyleSheet(scale_style("font-size: 15px; font-weight: 600; color: #475569; min-width: 40px;"))
+            progress_pct = QLabel(f"{progress:.1f}%")
+            progress_pct.setStyleSheet(scale_style("font-size: 15px; font-weight: 600; color: #475569; min-width: 56px;"))
             progress_pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             progress_bar = QProgressBar()
-            progress_bar.setRange(0, 100)
-            progress_bar.setValue(progress)
+            progress_bar.setRange(0, 1000)
+            progress_bar.setValue(round(progress * 10))
             progress_bar.setFixedHeight(scale(6))
             progress_bar.setTextVisible(False)
             progress_bar.setStyleSheet(scale_style(f"""
@@ -14581,6 +14746,7 @@ class TaskManagerWindow(BaseWindow):
                     background: {progress_gradient};
                 }}
             """))
+            self._progress_rows[str(task_id)] = progress_bar, progress_pct
             progress_layout.addWidget(progress_bar, stretch=1)
             progress_layout.addWidget(progress_pct)
             card_layout.addLayout(progress_layout)
@@ -14597,6 +14763,8 @@ class TaskManagerWindow(BaseWindow):
             path_label = QLabel(path_text if save_path else "未设置保存路径")
             path_label.setToolTip(save_path)
             path_label.setWordWrap(False)
+            path_label.setMinimumWidth(0)
+            path_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             path_label.setStyleSheet(scale_style("font-size: 15px; color: #94a3b8;"))
             info_layout.addWidget(path_label, stretch=1)
             
@@ -14664,6 +14832,8 @@ class TaskManagerWindow(BaseWindow):
                 detail_label = QLabel(detail_text)
                 detail_label.setStyleSheet(scale_style("font-size: 15px; color: #64748b;"))
                 detail_label.setWordWrap(True)
+                detail_label.setMinimumWidth(0)
+                detail_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 detail_layout.addWidget(detail_label, stretch=1)
                 card_layout.addLayout(detail_layout)
             
@@ -14676,6 +14846,8 @@ class TaskManagerWindow(BaseWindow):
                 fp_layout.addWidget(fp_icon)
                 fp_text = file_path[:60] + "..." if len(file_path) > 60 else file_path
                 fp_label = QLabel(fp_text)
+                fp_label.setMinimumWidth(0)
+                fp_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 fp_label.setToolTip(file_path)
                 fp_label.setStyleSheet(scale_style("font-size: 15px; color: #94a3b8;"))
                 fp_layout.addWidget(fp_label, stretch=1)
@@ -14688,8 +14860,13 @@ class TaskManagerWindow(BaseWindow):
             url_icon_label.setFixedSize(scale(13), scale(13))
             url_layout.addWidget(url_icon_label)
             url_text = url[:60] + "..." if len(url) > 60 else url
-            url_link = QLabel(f"<a href='{url}' style='color: #3b82f6; text-decoration: none;'>{url_text}</a>")
+            url_link = QLabel()
+            import html as _html
+            url_link.setText(f"<a href='{_html.escape(url, quote=True)}' style='color: #3b82f6; text-decoration: none;'>{_html.escape(url_text)}</a>")
             url_link.setOpenExternalLinks(True)
+            url_link.setWordWrap(True)
+            url_link.setMinimumWidth(0)
+            url_link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             url_link.setToolTip(f"点击打开链接\n右键复制链接")
             url_link.setStyleSheet(scale_style("font-size: 15px;"))
             url_layout.addWidget(url_link, stretch=1)
@@ -14712,6 +14889,8 @@ class TaskManagerWindow(BaseWindow):
                 error_label.setStyleSheet(scale_style("color: #ef4444; font-size: 15px; background-color: #fef2f2; padding: 4px 8px; border-radius: 0;"))
                 error_label.setToolTip(error_message)
                 error_label.setWordWrap(True)
+                error_label.setMinimumWidth(0)
+                error_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 err_row.addWidget(error_label, stretch=1)
                 support_btn = QPushButton("获取支持")
                 support_btn.setIcon(_task_icon("link", scale(13), "#ef4444"))
@@ -14764,9 +14943,7 @@ class TaskManagerWindow(BaseWindow):
             card_layout.addLayout(btn_layout)
             
             list_item = QListWidgetItem()
-            item_widget.adjustSize()
-            hint_h = item_widget.sizeHint().height() + scale(8)
-            list_item.setSizeHint(QSize(0, hint_h))
+            list_item.setSizeHint(QSize(0, scale(160)))
             list_item.setData(Qt.UserRole, task)
             self.task_list.addItem(list_item)
             self.task_list.setItemWidget(list_item, item_widget)
@@ -14781,6 +14958,29 @@ class TaskManagerWindow(BaseWindow):
         self.task_list.itemDoubleClicked.connect(self.on_task_clicked)
         
         self.task_list.verticalScrollBar().setValue(current_scroll_pos)
+        self._relayout_task_cards()
+        QTimer.singleShot(0, self._relayout_task_cards)
+
+
+    def _relayout_task_cards(self):
+        vw = max(200, self.task_list.viewport().width() - scale(6))
+        for i in range(self.task_list.count()):
+            item = self.task_list.item(i)
+            w = self.task_list.itemWidget(item)
+            if w is None:
+                continue
+            w.setMinimumWidth(0)
+            w.setMaximumWidth(16777215)
+            w.resize(vw, max(40, w.height()))
+            w.layout().activate()
+            hint_h = max(w.sizeHint().height(), w.minimumSizeHint().height()) + scale(6)
+            item.setSizeHint(QSize(vw, hint_h))
+            w.resize(vw, hint_h)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'task_list'):
+            QTimer.singleShot(0, self._relayout_task_cards)
 
     def resume_task(self, task):
         task_id = task.get("id")
@@ -14866,6 +15066,12 @@ class TaskManagerWindow(BaseWindow):
         self.refresh_task_list()
 
     def delete_task(self, task_id):
+        if self.download_manager:
+            try:
+                self.download_manager.cancel_task(str(task_id))
+            except Exception:
+                pass
+        self._checked_ids.discard(str(task_id))
         self.task_manager.delete_task(task_id)
         self.refresh_task_list()
 
@@ -14911,6 +15117,12 @@ class TaskManagerWindow(BaseWindow):
         reply = QMessageBox.question(self, "确认删除", f"确定要删除选中的{task_count}个任务吗？", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if reply == QMessageBox.Yes:
             for task_id in selected_task_ids:
+                if self.download_manager:
+                    try:
+                        self.download_manager.cancel_task(str(task_id))
+                    except Exception:
+                        pass
+                self._checked_ids.discard(str(task_id))
                 self.task_manager.delete_task(task_id)
             self.refresh_task_list()
             self.show_checkboxes = False
@@ -14978,7 +15190,7 @@ class TaskManagerWindow(BaseWindow):
             menu.addAction(_task_icon("check", scale(16), "#22c55e"), "清除记录", lambda tid=task_id: self.delete_task(tid))
         if task.get("error_message"):
             menu.addAction(_task_icon("link", scale(16), "#ef4444"), "获取支持", lambda t=task: self._show_error_support_dialog(t))
-            menu.addAction(_task_icon("file", scale(16), "#475569"), "一键复制日志", lambda: self._notify_support_result(copy_logs_for_support()))
+            menu.addAction(_task_icon("file", scale(16), "#475569"), "一键复制日志", lambda: _export_support_logs(None, copy=True))
         menu.addSeparator()
         menu.addAction(_task_icon("trash", scale(16), "#ef4444"), "删除任务", lambda tid=task_id: self.delete_task(tid))
         menu.addAction(_task_icon("refresh", scale(16), "#475569"), "刷新列表", self.refresh_task_list)
@@ -15066,7 +15278,7 @@ class TaskManagerWindow(BaseWindow):
         btn_row.setSpacing(scale(10))
         copy_log_btn = QPushButton("一键复制日志")
         copy_log_btn.setStyleSheet(scale_style("QPushButton { background-color: #fafafa; color: #374151; border: 1px solid #e8e8e8; border-radius: 0; padding: 8px; } QPushButton:hover { background-color: #f0f0f0; }"))
-        copy_log_btn.clicked.connect(lambda: self._notify_support_result(copy_logs_for_support()))
+        copy_log_btn.clicked.connect(lambda: _export_support_logs(None, copy=True))
         btn_row.addWidget(copy_log_btn, 1)
         join_btn = QPushButton("加入交流群获取支持")
         join_btn.setStyleSheet(scale_style("QPushButton { background-color: #00a1d6; color: white; border: none; border-radius: 0; padding: 8px; font-weight: 600; } QPushButton:hover { background-color: #0091c2; }"))
@@ -15076,12 +15288,6 @@ class TaskManagerWindow(BaseWindow):
 
         main_layout.addWidget(body)
         dialog.exec_()
-
-    def _notify_support_result(self, ok):
-        if ok:
-            windows_notify("日志已复制", "日志已打包并复制到剪贴板，可直接粘贴发送给作者")
-        else:
-            windows_notify("日志打包失败", "请到设置中手动打包日志")
 
     def _notify_join_result(self, ok):
         if ok:
@@ -16214,6 +16420,8 @@ class TaskManagerWindow(BaseWindow):
                         if list_item:
                             remaining_items.append(list_item.data(Qt.UserRole))
                     
+                    with open(file_path, encoding="utf-8") as source:
+                        content = source.read()
                     new_content = content
                     if danmaku_format == '.xml':
                         import xml.etree.ElementTree as ET
@@ -16221,7 +16429,7 @@ class TaskManagerWindow(BaseWindow):
                         for d in root.findall('.//d'):
                             root.remove(d)
                         for item in remaining_items:
-                            ET.SubElement(root, 'd', {'p': item['p_value']}).text = item['text']
+                            root.append(ET.fromstring(item["full_match"]))
                         new_content = ET.tostring(root, encoding='utf-8').decode('utf-8')
                     elif danmaku_format == '.ass':
                         lines = content.split('\n')
@@ -16246,7 +16454,7 @@ class TaskManagerWindow(BaseWindow):
                     
                     if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
                         from utils import verify_and_ensure_save
-                        file_path, _dm_saved = verify_and_ensure_save(file_path, content=new_content)
+                        _, _dm_saved = verify_and_ensure_save(file_path, content=new_content)
                         if not _dm_saved:
                             raise Exception("弹幕文件保存验证失败")
                     
@@ -16531,7 +16739,6 @@ class BatchDownloadWindow(BaseWindow):
             #closeBtn:hover {
                 background-color: #f56c6c;
             }
-            /* episode widget 统一样式 */
             #epGroup {
                 border: 1px solid #e6eaf2;
                 border-radius: 4px;
@@ -17688,10 +17895,7 @@ class BilibiliDownloader(BaseWindow):
         QTimer.singleShot(0, lambda: self.user_info_label.setText("未登录"))
         QTimer.singleShot(0, lambda: self.vip_label.setText("× 未登录"))
         QTimer.singleShot(0, lambda: self.vip_label.setStyleSheet("color: #6b7280;"))
-        QTimer.singleShot(0, self.update_login_info_display)
-        QTimer.singleShot(100, self.load_default_avatar)
-        QTimer.singleShot(500, self.load_local_cookie)
-        QTimer.singleShot(600, self.check_cookie_validity)
+        self.load_default_avatar()
         
         if self.download_manager:
             if hasattr(self.download_manager, 'merge_started'):
@@ -17700,9 +17904,11 @@ class BilibiliDownloader(BaseWindow):
                 self.download_manager.merge_finished.connect(self.on_merge_finished)
         
         self._last_clipboard_url = ""
-        self._last_clipboard_len = 0
         self._clipboard_auto_detect = self.config.get_app_setting("clipboard_auto_detect", True)
         self._clipboard = QApplication.clipboard()
+        from core.link_selection import LinkSelection
+        self._link_selection = LinkSelection(self)
+        self._last_clipboard_url = self._clipboard.text().strip()
         if self._clipboard_auto_detect:
             self._clipboard.dataChanged.connect(self._on_clipboard_changed)
             self._clipboard_timer = QTimer(self)
@@ -18203,6 +18409,10 @@ class BilibiliDownloader(BaseWindow):
                     self.show_notification("应用主题失败", "error")
                     return False
                 self.show_notification("已设为：%s（重启后生效）" % _nm, "success")
+                manager = self.download_manager
+                if manager and (manager.active_tasks or manager.paused_tasks or manager.task_queue):
+                    self.show_notification("请等下载任务完成后再重启软件", "info")
+                    return True
                 try:
                     if QMessageBox.question(
                             self, "重启",
@@ -18300,7 +18510,6 @@ class BilibiliDownloader(BaseWindow):
 
     
     SETTINGS_QSS = """
-        /* 分组卡片：柔和底色 + 淡边框，标题用强调色 */
         QGroupBox {
             background-color: $SURFACE;
             border: 1px solid $BORDER;
@@ -18319,12 +18528,10 @@ class BilibiliDownloader(BaseWindow):
             color: $BRAND_DEEP;
             background-color: $SURFACE;
         }
-        /* 设置内的文字跟随全局字号（此前这里写死 12px，把设置里的 */
         QGroupBox QLabel { font-size: 15px; color: $TEXT_SUB; font-weight: 400; }
         QGroupBox QCheckBox { font-size: 15px; color: $TEXT; font-weight: 400; }
         QGroupBox QRadioButton { font-size: 15px; color: $TEXT; font-weight: 400; }
 
-        /* 设置页复选框：加大勾选框尺寸，留出充足点击区域 */
         QCheckBox[settingsCheck="true"] {
             padding: 8px 10px 8px 4px;
             spacing: 10px;
@@ -18332,7 +18539,6 @@ class BilibiliDownloader(BaseWindow):
             font-size: 15px;
             color: $TEXT;
         }
-        /* 悬停：整行背景变化，提示"这一项可点击" */
         QCheckBox[settingsCheck="true"]:hover { background-color: $BRAND_TINT; }
         QCheckBox[settingsCheck="true"]::indicator {
             width: 17px; height: 17px;
@@ -18347,7 +18553,6 @@ class BilibiliDownloader(BaseWindow):
             image: url(__CHECK_ICON__);
         }
 
-        /* 输入控件统一观感 */
         QGroupBox QLineEdit, QGroupBox QComboBox, QGroupBox QSpinBox,
         QGroupBox QDoubleSpinBox, QGroupBox QTextEdit, QGroupBox QTextBrowser {
             border: 1px solid $BORDER_STRONG;
@@ -18363,7 +18568,6 @@ class BilibiliDownloader(BaseWindow):
         }
         QGroupBox QComboBox::drop-down { border: none; width: 20px; }
 
-        /* 侧栏 */
         QListWidget#settingsSidebar {
             background-color: $SURFACE_ALT;
             border: none;
@@ -18379,7 +18583,6 @@ class BilibiliDownloader(BaseWindow):
             font-size: 15px;
             font-weight: 500;
         }
-        /* 选中态与主界面左侧导航统一：浅蓝底 + 品牌字色 */
         QListWidget#settingsSidebar::item:selected {
             background-color: $BRAND_LIGHT;
             color: $BRAND_TEXT;
@@ -18473,53 +18676,25 @@ class BilibiliDownloader(BaseWindow):
         except Exception:
             event.ignore()
     
-    def init_background_tasks(self):
-        
-        if self.floating_toolbar_enabled:
-            self.init_floating_ball()
-        
-        self.init_system_tray()
-    
     @staticmethod
     def _is_bilibili_url(text):
-        text = text.strip()
-        if not text:
-            return False
-        if re.search(r'https?://', text, re.IGNORECASE):
-            url_patterns = [
-                r'https?://(?:www\.)?bilibili\.com',
-                r'https?://(?:www\.)?b23\.tv',
-                r'https?://space\.bilibili\.com',
-                r'https?://live\.bilibili\.com',
-                r'https?://cheese\.bilibili\.com',
-            ]
-            return any(re.search(p, text, re.IGNORECASE) for p in url_patterns)
-        standalone_patterns = [
-            r'^BV1[0-9A-Za-z]{9}$',
-            r'^av\d+$',
-            r'^\d{10,}$',
-            r'^ep\d+$',
-            r'^ss\d+$',
-        ]
-        return any(re.search(p, text, re.IGNORECASE) for p in standalone_patterns)
+        from video_parser import extract_media_link
+        return bool(extract_media_link(text))
 
     def _on_clipboard_changed(self):
         try:
             text = self._clipboard.text().strip()
-            if not text:
+            if text == self._last_clipboard_url:
                 return
-            text_len = len(text)
-            if text_len != self._last_clipboard_len:
-                self._last_clipboard_len = text_len
-            elif text == self._last_clipboard_url:
-                return
+            self._last_clipboard_url = text
             if not hasattr(self, 'url_edit'):
                 return
             link = self._extract_bilibili_link(text)
             if not link or not self._is_bilibili_url(link):
                 return
             logger.info(f"[剪切板监测] 检测到B站链接: {link[:80]}")
-            self._last_clipboard_url = text
+            if self._link_selection.offer(text) or self._link_selection.active:
+                return
             self.url_edit.setText(link)
             self.show_notification("已从剪贴板检测到B站链接", "info")
         except Exception as e:
@@ -18527,31 +18702,12 @@ class BilibiliDownloader(BaseWindow):
 
     @staticmethod
     def _extract_bilibili_link(text):
-        if not text:
-            return ""
-        text = text.strip()
-        url_m = re.search(r'https?://[^\s]+', text, re.IGNORECASE)
-        if url_m:
-            url = url_m.group(0).rstrip('。，,;；!！?？)]}>】"\'')
-            if re.search(r'(?:bilibili\.com|b23\.tv)', url, re.IGNORECASE):
-                return url
-        m = re.search(r'BV1[0-9A-Za-z]{9}', text, re.IGNORECASE)
-        if m:
-            return m.group(0)
-        m = re.search(r'(?:av|AV)(\d+)', text)
-        if m:
-            return m.group(0)
-        m = re.search(r'(?:ep|EP)(\d+)', text)
-        if m:
-            return f"ep{m.group(1)}"
-        m = re.search(r'(?:ss|SS)(\d+)', text)
-        if m:
-            return f"ss{m.group(1)}"
-        if re.match(r'^\d{10,}$', text):
-            return text
-        return ""
+        from video_parser import extract_media_link
+        return extract_media_link(text)
 
     def _apply_clipboard_auto_detect(self, enable):
+        if enable and not self._clipboard_auto_detect:
+            self._last_clipboard_url = self._clipboard.text().strip()
         self._clipboard_auto_detect = bool(enable)
         try:
             if enable:
@@ -18902,7 +19058,7 @@ class BilibiliDownloader(BaseWindow):
                 else:
                     run_on_main_thread(lambda: self.show_notification("当前已是最新版本", "success"))
             except Exception as e:
-                run_on_main_thread(lambda: self.show_notification(f"检查更新失败：{e}", "error"))
+                run_on_main_thread(lambda e=e: self.show_notification(f"检查更新失败：{e}", "error"))
         _thr.Thread(target=_w, daemon=True).start()
 
     def _show_feedback_dialog(self):
@@ -19880,49 +20036,7 @@ class BilibiliDownloader(BaseWindow):
             """))
 
             def _package_logs():
-                package_log_btn.setEnabled(False)
-                package_log_btn.setText("打包中...")
-                def _do_package():
-                    try:
-                        from logger_config import package_logs
-                        zip_path = package_logs()
-                        if zip_path:
-                            import subprocess
-                            from platform_utils import subprocess_no_window_kwargs
-                            abs_zip = os.path.abspath(zip_path)
-                            def _reveal_zip():
-                                from platform_utils import reveal_in_file_manager
-                                reveal_in_file_manager(abs_zip, select=True)
-                            def _on_success():
-                                try:
-                                    from logger_config import _copy_path_to_clipboard
-                                    ok = _copy_path_to_clipboard(zip_path)
-                                    if ok:
-                                        self.show_notification(f"日志已打包并复制到剪贴板，可直接粘贴发送", "success")
-                                    else:
-                                        _reveal_zip()
-                                        self.show_notification(f"日志已打包到：{os.path.basename(zip_path)}", "success")
-                                except Exception:
-                                    _reveal_zip()
-                                    self.show_notification(f"日志已打包到：{os.path.basename(zip_path)}", "success")
-                                package_log_btn.setEnabled(True)
-                                package_log_btn.setText("打包日志文件（发送给作者排查问题）")
-                            run_on_main_thread(_on_success)
-                        else:
-                            def _on_fail():
-                                self.show_notification("没有可打包的日志文件", "warning")
-                                package_log_btn.setEnabled(True)
-                                package_log_btn.setText("打包日志文件（发送给作者排查问题）")
-                            run_on_main_thread(_on_fail)
-                    except Exception as e:
-                        err_msg = str(e)
-                        def _on_error():
-                            self.show_notification(f"打包日志失败：{err_msg}", "error")
-                            package_log_btn.setEnabled(True)
-                            package_log_btn.setText("打包日志文件（发送给作者排查问题）")
-                        run_on_main_thread(_on_error)
-                import threading
-                threading.Thread(target=_do_package, daemon=True).start()
+                _export_support_logs(self, package_log_btn, copy=True)
 
             package_log_btn.clicked.connect(_package_logs)
             layout.addWidget(package_log_btn)
@@ -20885,7 +20999,7 @@ class BilibiliDownloader(BaseWindow):
                         run_on_main_thread(finish)
                     except Exception as e:
                         logger.error(f"安装过程出错: {str(e)}")
-                        def error():
+                        def error(e=e):
                             progress_dialog.close()
                             QMessageBox.critical(self, "安装失败", f"安装过程出错: {str(e)}")
                         run_on_main_thread(error)
@@ -21128,10 +21242,9 @@ class BilibiliDownloader(BaseWindow):
             
             self.floating_ball.hide()
     
-    def changeEvent(self, event):
+    def _sync_floating_ball_state(self, event):
         try:
-            super().changeEvent(event)
-            if event.type() == event.WindowStateChange:
+            if event.type() == QEvent.WindowStateChange:
                 if self.windowState() & Qt.WindowMinimized:
                     if self.floating_toolbar_enabled and self.floating_ball:
                         self.floating_ball.show()
@@ -26489,7 +26602,7 @@ class BilibiliDownloader(BaseWindow):
             QTimer.singleShot(50, _clear_skeletons_and_load)
             
             if hasattr(self, 'parse_favorite_btn'):
-                self.parse_favorite_btn.setEnabled(added_count > 0)
+                self.parse_favorite_btn.setEnabled(bool(self._pending_content_items))
             if hasattr(self, 'download_cover_favorite_btn'):
                 self.download_cover_favorite_btn.setEnabled(False)
     
@@ -26656,8 +26769,17 @@ class BilibiliDownloader(BaseWindow):
                 return
             
             if hasattr(self, 'all_episode_list'):
+                from core.parse_request import initial_episode_index
+                linked = initial_episode_index(video_info, episodes)
                 self.all_episode_list.clear()
                 if len(episodes) > 500:
+                    if linked is not None:
+                        index = linked
+                        ep = episodes[index]
+                        item = QListWidgetItem(str(ep.get("title") or ep.get("ep_title") or f"第 {index + 1} 集"))
+                        item.setData(Qt.UserRole, index)
+                        item.setCheckState(Qt.Checked)
+                        self.all_episode_list.addItem(item)
                     summary_item = QListWidgetItem(f"共 {len(episodes)} 集视频，数据量较大，请使用上方「选择集数」按钮选择")
                     summary_item.setData(Qt.UserRole, None)
                     summary_item.setCheckState(Qt.Unchecked)
@@ -26665,12 +26787,6 @@ class BilibiliDownloader(BaseWindow):
                     self.all_episode_list.addItem(summary_item)
                 else:
                     _total_eps = len(episodes)
-                    _cur_ep_id = str(
-                        ((video_info.get("bangumi_info") or {}).get("current_ep_id"))
-                        or ((video_info.get("cheese_info") or {}).get("current_ep_id"))
-                        or video_info.get("current_ep_id")
-                        or ""
-                    ).strip()
                     for i, ep in enumerate(episodes):
                         title = format_ep_name(ep, i, video_info, total=_total_eps, seq_start=0)
                         duration_str = ""
@@ -26690,12 +26806,11 @@ class BilibiliDownloader(BaseWindow):
 
                         item = QListWidgetItem(display_text)
                         item.setData(Qt.UserRole, i)
-                        if _cur_ep_id:
-                            item.setCheckState(Qt.Checked if str(ep.get('ep_id', '')).strip() == _cur_ep_id else Qt.Unchecked)
-                        else:
-                            item.setCheckState(Qt.Checked)
+                        item.setCheckState(Qt.Checked if i == linked else Qt.Unchecked)
                         self.all_episode_list.addItem(item)
-            
+                    if linked is not None:
+                        self.all_episode_list.scrollToItem(self.all_episode_list.item(linked))
+
             qualities = video_info.get("qualities", [])
             play_info = video_info.get('play_info', {})
             available_codecs = play_info.get('available_codecs', set())
@@ -27282,30 +27397,12 @@ class BilibiliDownloader(BaseWindow):
             self.start_batch_parse_with_urls(urls)
     
     def check_cookie_validity(self, skip_user_info=False):
-        
-        self.user_info_label.setText("未登录")
-        self.vip_label.setText("× 未登录")
-        self.vip_label.setStyleSheet("color: #6b7280;")
-        
-        if hasattr(self, 'parser') and self.parser:
-            if self.parser.cookies:
-                
-                import threading
-                def verify_cookie_in_thread():
-                    try:
-                        success, msg = self.parser.verify_cookie()
-                        self.signal_emitter.cookie_verified.emit(success, msg)
-                    except Exception as e:
-                        logger.error(f"检查cookie有效性失败：{str(e)}")
-                        self.signal_emitter.cookie_verified.emit(False, str(e))
-                
-                thread = threading.Thread(target=verify_cookie_in_thread)
-                thread.daemon = True
-                thread.start()
-            else:
-                
-                self.show_cookie_ui()
-    
+        if getattr(self, 'parser', None) and self.parser.cookies:
+            # 初始化任务已经在后台获取用户资料，避免重复校验和覆盖较新的登录结果。
+            self.signal_emitter.load_user_info.emit()
+        else:
+            self.show_cookie_ui()
+
     def hide_cookie_ui(self):
         
         if not self.isVisible():
@@ -27465,27 +27562,13 @@ class BilibiliDownloader(BaseWindow):
         
         if reply == QMessageBox.Yes:
             try:
-                cookie_files_to_delete = set()
-                cookie_files_to_delete.add(os.path.abspath(self.cookie_file))
-                if hasattr(self, 'parser') and self.parser and hasattr(self.parser, 'cookie_path'):
-                    cookie_files_to_delete.add(self.parser.cookie_path)
-                for f in cookie_files_to_delete:
-                    try:
-                        if os.path.exists(f):
-                            os.remove(f)
-                    except Exception as del_err:
-                        logger.error(f"删除cookie文件失败({f})：{del_err}")
-                
-                if hasattr(self, 'parser') and self.parser:
-                    self.parser.cookies = {}
-                    self.parser.session.cookies.clear()
-                    self.parser.csrf_token = ""
-                    self.parser.user_info = None
-                    if hasattr(self.parser, '_api_cache'):
-                        self.parser._api_cache.clear()
-                    if 'X-CSRF-Token' in self.parser.session.headers:
-                        del self.parser.session.headers['X-CSRF-Token']
-                
+                if getattr(self, "parser", None):
+                    if getattr(self, "_profile_dialog", None) is not None:
+                        self._profile_dialog.close()
+                    self.parser.logout()
+                if os.path.isfile(self.cookie_file):
+                    os.remove(self.cookie_file)
+
                 self.showMaximized()
                 
                 
@@ -27498,7 +27581,10 @@ class BilibiliDownloader(BaseWindow):
                 
                 
                 self.update_login_info_display()
-                self.load_default_avatar()
+                if hasattr(self, "login_caret"):
+                    self._set_login_ui_state(False)
+                else:
+                    self.load_default_avatar()
                 
                 self.login_dialog = None
                 
@@ -27539,17 +27625,7 @@ class BilibiliDownloader(BaseWindow):
                     self.show_notification(f"Cookie验证通过！{msg}", "success")
                 self.hide_cookie_ui()
                 
-                import threading
-                def post_login_tasks():
-                    try:
-                        user_info = self.parser.get_user_info(force_refresh=True)
-                        self.signal_emitter.user_info_updated.emit(user_info)
-                    except Exception as e:
-                        logger.error(f"登录后处理失败：{str(e)}")
-                
-                thread = threading.Thread(target=post_login_tasks)
-                thread.daemon = True
-                thread.start()
+                self._on_login_success_refresh(self.parser.user_info)
             else:
                 if is_user_login:
                     self.show_notification(f"Cookie验证失败：{msg}", "error")
@@ -27580,24 +27656,7 @@ class BilibiliDownloader(BaseWindow):
                     self.showMaximized()
                     print("主窗口已显示")
                     
-                    import threading
-                    def load_user_info_in_thread():
-                        try:
-                            print("加载用户信息...")
-                            user_info = self.parser.get_user_info(force_refresh=True)
-                            print(f"获取到的用户信息：{user_info}")
-                            self.signal_emitter.user_info_updated.emit(user_info)
-                            print("登录后处理完成")
-                        except Exception as e:
-                            logger.error(f"加载用户信息失败：{str(e)}")
-                            print(f"处理成功情况时发生异常：{str(e)}")
-                            import traceback
-                            logger.debug("traceback", exc_info=True)
-                    
-                    thread = threading.Thread(target=load_user_info_in_thread)
-                    thread.daemon = True
-                    thread.start()
-                    
+                    self._on_login_success_refresh(self.parser.user_info)
                 except Exception as e:
                     logger.error(f"保存Cookie失败：{str(e)}")
                     self.show_notification(f"保存Cookie失败：{str(e)}", "error")
@@ -27634,8 +27693,18 @@ class BilibiliDownloader(BaseWindow):
         except Exception:
             pass
 
+    def _parse_options(self):
+        page = getattr(self, "episode_page_spin", None)
+        combo = getattr(self, "parse_mode_combo", None)
+        mode = combo.currentData() if combo else None
+        edit = getattr(self, "episode_range_edit", None)
+        spec = edit.text().strip() if edit and mode != "page_only" else ""
+        return page.value() if page else 0, None if mode == "auto" else mode, spec
+
     def on_parse(self):
         url = self.url_edit.text().strip()
+        if self._link_selection.handles(url):
+            return
         if not url:
             self.show_notification("请输入有效的视频链接", "warning")
             return
@@ -27667,6 +27736,9 @@ class BilibiliDownloader(BaseWindow):
         except Exception:
             perm_retry = 1
         
+        from core.parse_request import resolve_page
+        episode_page, parse_mode, episode_range = self._parse_options()
+
         def parse_in_thread():
             try:
                 if self.parser is None:
@@ -27785,18 +27857,7 @@ class BilibiliDownloader(BaseWindow):
                         self.signal_emitter.parse_finished.emit({"success": True, "type": "space_ready"})
                         return
                     else:
-                        episode_page = getattr(self, 'episode_page_spin', None)
-                        episode_page = episode_page.value() if episode_page else 0
-                        parse_mode = getattr(self, 'parse_mode_combo', None)
-                        parse_mode = parse_mode.currentData() if parse_mode else None
-                        if parse_mode == "auto" or not parse_mode:
-                            parse_mode = None
-                        url_page = media_parse_video_info.get("page")
-                        if url_page and not episode_page and parse_mode != "video_only":
-                            episode_page = url_page
-                        ep = episode_page if episode_page and episode_page > 0 else None
-                        _range_widget = getattr(self, 'episode_range_edit', None)
-                        episode_range = _range_widget.text().strip() if _range_widget else ""
+                        ep = resolve_page(media_parse_video_info, episode_page, parse_mode, episode_range)
                         def _cancel_check():
                             return self.parse_cancelled or self.parse_stopped
                         media_info = self.parser.parse_media(media_type, media_id, False, progress_callback, permission_denied_retries=perm_retry, cancel_check=_cancel_check, episode_page=ep, parse_mode=parse_mode, episode_range=episode_range)
@@ -27884,7 +27945,7 @@ class BilibiliDownloader(BaseWindow):
             logger.debug("traceback", exc_info=True)
             if hasattr(self, 'parse_progress_window') and self.parse_progress_window:
                 QTimer.singleShot(0, lambda: self.parse_progress_window.close())
-            QTimer.singleShot(0, lambda: self.show_notification(f"解析失败：{str(e)}", "error"))
+            QTimer.singleShot(0, lambda e=e: self.show_notification(f"解析失败：{str(e)}", "error"))
         finally:
             self._reset_parse_ui_state()
 
@@ -28096,7 +28157,7 @@ class BilibiliDownloader(BaseWindow):
             logger.debug("traceback", exc_info=True)
             if hasattr(self, 'parse_progress_window') and self.parse_progress_window:
                 QTimer.singleShot(0, lambda: self.parse_progress_window.close())
-            QTimer.singleShot(0, lambda: self.show_notification(f"解析失败：{str(e)}", "error"))
+            QTimer.singleShot(0, lambda e=e: self.show_notification(f"解析失败：{str(e)}", "error"))
     
     def on_show_space_videos(self, space_info, videos):
         try:
@@ -28115,24 +28176,19 @@ class BilibiliDownloader(BaseWindow):
                 pass
 
         class ImageLoader(QThread):
-            image_ready = pyqtSignal(object, QPixmap)
-            
             def __init__(self, url, label):
                 super().__init__()
                 self.url = url
                 self.label = label
-            
+                self.image = QImage()
+
             def run(self):
                 try:
                     response = requests.get(self.url, headers=_COVER_HEADERS, timeout=10)
-                    image = QImage()
-                    success = image.loadFromData(response.content)
-                    if success:
-                        pixmap = QPixmap.fromImage(image)
-                        self.image_ready.emit(self.label, pixmap)
+                    self.image.loadFromData(response.content)
                 except Exception:
                     pass
-        
+
         class ImageLoadManager:
             MAX_CONCURRENT = 5
             
@@ -28151,21 +28207,18 @@ class BilibiliDownloader(BaseWindow):
                     self.active_count += 1
                     loader = ImageLoader(url, label)
                     self.dialog.loaders.append(loader)
-                    def make_handler(l):
-                        def handler(lb, pm):
-                            self._on_loader_finished(l, lb, pm)
-                        return handler
-                    loader.image_ready.connect(make_handler(loader))
+                    loader.finished.connect(lambda task=loader: self._on_loader_finished(task))
                     loader.start()
-            
-            def _on_loader_finished(self, loader, label, pixmap):
+
+            def _on_loader_finished(self, loader):
                 self.active_count -= 1
-                if loader in self.dialog.loaders:
-                    self.dialog.loaders.remove(loader)
+                self.dialog.loaders.remove(loader)
                 try:
-                    self.dialog.on_image_loaded(label, pixmap)
+                    if not loader.image.isNull():
+                        self.dialog.on_image_loaded(loader.label, QPixmap.fromImage(loader.image))
                 except RuntimeError:
-                    pass
+                    pass  # 已翻页，原标签已销毁
+                loader.deleteLater()
                 if self.queue:
                     self._try_next()
         
@@ -28194,28 +28247,35 @@ class BilibiliDownloader(BaseWindow):
             parse_action_requested = pyqtSignal(str, object)
 
             class LoadWorker(QThread):
-                finished = pyqtSignal(object)
+                result_ready = pyqtSignal(object)
+                progress = pyqtSignal(str)
                 error = pyqtSignal(str)
 
-                def __init__(self, parser, mid, page, ps, load_all=False):
+                def __init__(self, parser, mid, page, ps, load_all=False, keyword=''):
                     super().__init__()
                     self.parser = parser
                     self.mid = mid
                     self.page = page
                     self.ps = ps
                     self.load_all = load_all
+                    self.keyword = keyword
 
                 def run(self):
                     try:
-                        if self.load_all:
+                        if self.keyword:
                             result = self.parser.get_space_videos(
-                                self.mid, page=1, ps=self.ps, load_all=True
+                                self.mid, page=self.page, ps=self.ps, keyword=self.keyword
+                            )
+                        elif self.load_all:
+                            result = self.parser.get_space_videos(
+                                self.mid, page=1, ps=self.ps, load_all=True,
+                                cancel_check=self.isInterruptionRequested, progress_callback=self.progress.emit
                             )
                         else:
                             result = self.parser.get_space_videos_page(
                                 self.mid, page=self.page, ps=self.ps
                             )
-                        self.finished.emit(result)
+                        self.result_ready.emit(result)
                     except Exception as e:
                         self.error.emit(str(e))
 
@@ -28236,12 +28296,21 @@ class BilibiliDownloader(BaseWindow):
 
                 self.loaders = []
                 self.image_manager = ImageLoadManager(self)
-                self.locked_rows = set()
+                # 界面分页与接口页码分开，选择和清晰度跟随视频而非表格行号。
+                self._offset = 0
+                self._page_size = 30
+                self._checked = set()
+                self._quality = {}
+                self._locked = set()
+                self._missing_pages = list(videos_info.get('missing_pages', []))
+                self._closed = False
+                self.finished.connect(self._stop_loading)
                 self.loading = False
                 self.downloading = False
                 self._drag_pos = None
 
                 self._init_ui()
+                self._sync_video_settings()
                 self._refresh_table()
                 self._update_loaded_label()
                 self._load_avatar()
@@ -28279,6 +28348,22 @@ class BilibiliDownloader(BaseWindow):
                 self.table = self._create_table()
                 content_layout.addWidget(self.table, stretch=1)
 
+                self.pager = QWidget()
+                nav = QHBoxLayout(self.pager)
+                nav.setContentsMargins(0, 0, 0, 0)
+                nav.addStretch()
+                self.prev_btn = QPushButton("上一页")
+                self.next_btn = QPushButton("下一页")
+                self.page_number = QSpinBox()
+                self.page_number.setKeyboardTracking(False)
+                self.page_number.setPrefix("第 ")
+                self.page_number.valueChanged.connect(self._go_to_page)
+                self.prev_btn.clicked.connect(self.page_number.stepDown)
+                self.next_btn.clicked.connect(self.page_number.stepUp)
+                for widget in (self.prev_btn, self.page_number, self.next_btn):
+                    nav.addWidget(widget)
+                nav.addStretch()
+                content_layout.addWidget(self.pager)
                 content_layout.addLayout(self._create_bottom_area())
 
                 outer_widget = QWidget()
@@ -28352,7 +28437,7 @@ class BilibiliDownloader(BaseWindow):
                 layout = QHBoxLayout()
                 layout.setSpacing(scale(10))
 
-                self.select_all_cb = QCheckBox("全选")
+                self.select_all_cb = QCheckBox("全选已加载")
                 self.select_all_cb.setStyleSheet(scale_style("font-size: 15px; color: #374151;"))
                 self.select_all_cb.stateChanged.connect(self._on_select_all_changed)
 
@@ -28393,12 +28478,13 @@ class BilibiliDownloader(BaseWindow):
                 self.load_more_btn.setMinimumHeight(scale(28))
                 self.load_more_btn.setStyleSheet(scale_style("padding: 0 12px; border: 1px solid #409eff; border-radius: 0; font-size: 15px; background-color: white; color: #409eff;"))
                 self.load_more_btn.clicked.connect(lambda: self._start_load(False))
-                self.load_more_btn.setVisible(len(self.videos) < self.total)
+                self.load_more_btn.setVisible(not self.space_info.get('is_list') and len(self.videos) < self.total)
 
                 self.load_all_btn = QPushButton("加载全部")
                 self.load_all_btn.setMinimumHeight(scale(28))
                 self.load_all_btn.setStyleSheet(scale_style("padding: 0 12px; border: 1px solid #409eff; border-radius: 0; font-size: 15px; background-color: white; color: #409eff;"))
                 self.load_all_btn.clicked.connect(lambda: self._start_load(True))
+                self.load_all_btn.setVisible(not self.space_info.get('is_list') and not self.space_info.get('search_keyword'))
 
                 self.loaded_label = QLabel(f"已加载 {len(self.videos)} / 共 {self.total} 个")
                 self.loaded_label.setStyleSheet(scale_style("font-size: 15px; color: #64748b;"))
@@ -28585,15 +28671,6 @@ class BilibiliDownloader(BaseWindow):
                 if not conditions:
                     return
 
-                selected_bvids = set()
-                for row in range(self.table.rowCount()):
-                    chk = self.table.item(row, self.COL_CHECK)
-                    if chk and chk.checkState() == Qt.Checked:
-                        if row < len(self.videos):
-                            bvid = self.videos[row].get('bvid')
-                            if bvid:
-                                selected_bvids.add(bvid)
-
                 import functools
                 def cmp_func(a, b):
                     for key, desc in conditions:
@@ -28606,19 +28683,7 @@ class BilibiliDownloader(BaseWindow):
                     return 0
 
                 self.videos.sort(key=functools.cmp_to_key(cmp_func))
-                self._refresh_table()
-
-                self.table.blockSignals(True)
-                for row in range(self.table.rowCount()):
-                    if row < len(self.videos):
-                        bvid = self.videos[row].get('bvid')
-                        if bvid and bvid in selected_bvids:
-                            chk = self.table.item(row, self.COL_CHECK)
-                            if chk:
-                                chk.setCheckState(Qt.Checked)
-                self.table.blockSignals(False)
-                self._update_selected_count()
-                self._sync_header_checkbox()
+                self._go_to_page(1)
 
             def _reset_sort(self):
                 while self.sub_sort_layout.count():
@@ -28626,7 +28691,7 @@ class BilibiliDownloader(BaseWindow):
                     if wrapper:
                         wrapper.deleteLater()
                 self.videos = list(self._original_videos)
-                self._refresh_table()
+                self._go_to_page(1)
 
             def _fill_quality_combo(self, combo):
                 combo.addItem("1080P高码率", 112)
@@ -28799,16 +28864,39 @@ class BilibiliDownloader(BaseWindow):
                     label.setText("")
                     label.setStyleSheet("")
 
+            @staticmethod
+            def _video_key(video):
+                return video.get('bvid') or video.get('aid') or id(video)
+
+            def _go_to_page(self, page):
+                self._offset = (page - 1) * self._page_size
+                self._refresh_table()
+
             def _refresh_table(self):
+                pages = max(1, (len(self.videos) + self._page_size - 1) // self._page_size)
+                page = min(pages, self._offset // self._page_size + 1)
+                self._offset = (page - 1) * self._page_size
+                self.page_number.blockSignals(True)
+                self.page_number.setRange(1, pages)
+                self.page_number.setSuffix(f" / {pages} 页")
+                self.page_number.setValue(page)
+                self.page_number.blockSignals(False)
+                self.prev_btn.setEnabled(page > 1)
+                self.next_btn.setEnabled(page < pages)
+                self.pager.setVisible(pages > 1)
+
+                self.image_manager.queue.clear()
                 self.table.blockSignals(True)
-                self.table.clearContents()
-                self.table.setRowCount(0)
-                self.locked_rows.clear()
-
-                for i, video in enumerate(self.videos):
-                    self._add_video_row(i, video)
-
-                self.table.blockSignals(False)
+                self.table.setUpdatesEnabled(False)
+                try:
+                    self.table.setRowCount(0)
+                    visible = self.videos[self._offset:self._offset + self._page_size]
+                    for i, video in enumerate(visible, self._offset):
+                        self._add_video_row(i, video)
+                    self.table.scrollToTop()
+                finally:
+                    self.table.setUpdatesEnabled(True)
+                    self.table.blockSignals(False)
                 self._update_selected_count()
                 self._sync_header_checkbox()
                 self._update_header_checkbox_pos()
@@ -28820,7 +28908,8 @@ class BilibiliDownloader(BaseWindow):
 
                 chk_item = QTableWidgetItem()
                 chk_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                chk_item.setCheckState(Qt.Unchecked)
+                key = self._video_key(video)
+                chk_item.setCheckState(Qt.Checked if key in self._checked else Qt.Unchecked)
                 self.table.setItem(row, self.COL_CHECK, chk_item)
 
                 idx_item = QTableWidgetItem(str(index + 1))
@@ -28852,9 +28941,10 @@ class BilibiliDownloader(BaseWindow):
                 """))
                 self._fill_quality_combo(q_combo)
                 q_combo.blockSignals(True)
-                q_combo.setCurrentIndex(self.quality_combo.currentIndex())
+                qn, audio = self._quality[key]
+                q_combo.setCurrentIndex(q_combo.findData(qn))
                 q_combo.blockSignals(False)
-                q_combo.currentIndexChanged.connect(lambda _, r=row: self._on_row_quality_changed(r))
+                q_combo.currentIndexChanged.connect(lambda _, r=row: self._remember_quality(r))
                 self.table.setCellWidget(row, self.COL_QUALITY, q_combo)
 
                 a_combo = QComboBox()
@@ -28869,9 +28959,9 @@ class BilibiliDownloader(BaseWindow):
                 """))
                 self._fill_audio_combo(a_combo)
                 a_combo.blockSignals(True)
-                a_combo.setCurrentIndex(self.audio_combo.currentIndex())
+                a_combo.setCurrentIndex(a_combo.findData(audio))
                 a_combo.blockSignals(False)
-                a_combo.currentIndexChanged.connect(lambda _, r=row: self._on_row_audio_changed(r))
+                a_combo.currentIndexChanged.connect(lambda _, r=row: self._remember_quality(r))
                 self.table.setCellWidget(row, self.COL_AUDIO, a_combo)
 
                 self.table.setCellWidget(row, self.COL_ACTION, self._create_op_widget(video))
@@ -28933,14 +29023,19 @@ class BilibiliDownloader(BaseWindow):
 
                 return widget
 
-            def _on_row_quality_changed(self, row):
-                self.locked_rows.add(row)
-
-            def _on_row_audio_changed(self, row):
-                self.locked_rows.add(row)
+            def _remember_quality(self, row):
+                key = self._video_key(self.videos[self._offset + row])
+                self._locked.add(key)
+                self._quality[key] = (self.table.cellWidget(row, self.COL_QUALITY).currentData(),
+                                      self.table.cellWidget(row, self.COL_AUDIO).currentData())
 
             def _on_table_item_changed(self, item):
                 if item.column() == self.COL_CHECK:
+                    key = self._video_key(self.videos[self._offset + item.row()])
+                    if item.checkState() == Qt.Checked:
+                        self._checked.add(key)
+                    else:
+                        self._checked.discard(key)
                     self._update_selected_count()
                     self._sync_header_checkbox()
 
@@ -28956,7 +29051,15 @@ class BilibiliDownloader(BaseWindow):
                 self.select_all_cb.blockSignals(False)
                 self._set_all_rows_checked(state == Qt.Checked)
 
+            def _sync_video_settings(self):
+                defaults = (self.get_selected_quality(), self.get_selected_audio_quality())
+                self._quality = {key: self._quality.get(key, defaults)
+                                 for key in map(self._video_key, self.videos)}
+                self._checked.intersection_update(self._quality)
+                self._locked.intersection_update(self._quality)
+
             def _set_all_rows_checked(self, checked):
+                self._checked = set(self._quality) if checked else set()
                 self.table.blockSignals(True)
                 state = Qt.Checked if checked else Qt.Unchecked
                 for row in range(self.table.rowCount()):
@@ -28968,13 +29071,8 @@ class BilibiliDownloader(BaseWindow):
                 self._sync_header_checkbox()
 
             def _sync_header_checkbox(self):
-                total = self.table.rowCount()
-                checked = 0
-                for row in range(total):
-                    item = self.table.item(row, self.COL_CHECK)
-                    if item and item.checkState() == Qt.Checked:
-                        checked += 1
-
+                total = len(self._quality)
+                checked = len(self._checked)
                 self.header_checkbox.blockSignals(True)
                 self.select_all_cb.blockSignals(True)
                 if total > 0 and checked == total:
@@ -28992,35 +29090,25 @@ class BilibiliDownloader(BaseWindow):
                 self.select_all_cb.blockSignals(False)
 
             def _update_selected_count(self):
-                count = len(self._get_checked_rows())
+                count = len(self._checked)
                 self.selected_count_label.setText(f"已选择 {count} 个视频")
 
             def _get_checked_rows(self):
-                rows = []
-                for row in range(self.table.rowCount()):
-                    item = self.table.item(row, self.COL_CHECK)
-                    if item and item.checkState() == Qt.Checked:
-                        rows.append(row)
-                return rows
+                return [i for i, video in enumerate(self.videos) if self._video_key(video) in self._checked]
 
             def _apply_to_selected(self):
-                q_idx = self.quality_combo.currentIndex()
-                a_idx = self.audio_combo.currentIndex()
-                applied = 0
-                for row in self._get_checked_rows():
-                    if row in self.locked_rows:
-                        continue
-                    q_combo = self.table.cellWidget(row, self.COL_QUALITY)
-                    a_combo = self.table.cellWidget(row, self.COL_AUDIO)
-                    if q_combo:
-                        q_combo.blockSignals(True)
-                        q_combo.setCurrentIndex(q_idx)
-                        q_combo.blockSignals(False)
-                    if a_combo:
-                        a_combo.blockSignals(True)
-                        a_combo.setCurrentIndex(a_idx)
-                        a_combo.blockSignals(False)
-                    applied += 1
+                settings = (self.get_selected_quality(), self.get_selected_audio_quality())
+                keys = self._checked - self._locked
+                for key in keys:
+                    self._quality[key] = settings
+                applied = len(keys)
+                for row in range(self.table.rowCount()):
+                    if self._video_key(self.videos[self._offset + row]) in keys:
+                        for col, value in zip((self.COL_QUALITY, self.COL_AUDIO), settings):
+                            combo = self.table.cellWidget(row, col)
+                            combo.blockSignals(True)
+                            combo.setCurrentIndex(combo.findData(value))
+                            combo.blockSignals(False)
                 if applied > 0:
                     self.parent_widget.show_notification(f"已应用到 {applied} 个未锁定的选中行", "success")
                 else:
@@ -29029,21 +29117,23 @@ class BilibiliDownloader(BaseWindow):
             def _start_load(self, load_all):
                 if self.loading:
                     return
-                if not load_all and len(self.videos) >= self.total:
+                if not load_all and not self._missing_pages and len(self.videos) >= self.total:
                     self.parent_widget.show_notification("没有更多视频了", "info")
                     return
 
                 self.loading = True
                 self._set_loading_ui(True)
 
-                page = 1 if load_all else self.current_page + 1
-                worker = self.LoadWorker(self.parent_widget.parser, self.mid, page, self.ps, load_all)
-                worker.finished.connect(lambda result: self._on_load_finished(result, load_all))
+                page = self._missing_pages[0] if self._missing_pages else self.current_page + 1
+                worker = self.LoadWorker(self.parent_widget.parser, self.mid, page, self.ps, load_all,
+                                         self.space_info.get('search_keyword', ''))
+                worker.result_ready.connect(lambda result: self._on_load_finished(result, load_all))
+                worker.progress.connect(self.loaded_label.setText)
                 worker.error.connect(self._on_load_error)
                 worker.finished.connect(worker.deleteLater)
-                worker.error.connect(worker.deleteLater)
-                worker.start()
+                worker.finished.connect(lambda: self.loaders.remove(worker))
                 self.loaders.append(worker)
+                worker.start()
 
             def _set_download_buttons_enabled(self, enabled):
                 for btn_name in ('download_btn', 'download_video_btn', 'download_audio_btn'):
@@ -29052,7 +29142,7 @@ class BilibiliDownloader(BaseWindow):
 
             def _set_loading_ui(self, loading):
                 self.loading = loading
-                self.load_more_btn.setEnabled(not loading and len(self.videos) < self.total)
+                self.load_more_btn.setEnabled(not loading and (bool(self._missing_pages) or len(self.videos) < self.total))
                 self.load_all_btn.setEnabled(not loading)
                 self.apply_btn.setEnabled(not loading)
                 self._set_download_buttons_enabled(not loading and not self.downloading)
@@ -29063,41 +29153,42 @@ class BilibiliDownloader(BaseWindow):
                     self._update_loaded_label()
 
             def _on_load_finished(self, result, load_all):
-                self.loading = False
-                self._set_loading_ui(False)
-
-                if not isinstance(result, dict):
-                    self.parent_widget.show_notification("加载返回数据异常", "error")
+                if self._closed:
                     return
-
+                if not isinstance(result, dict) or result.get("success") is False:
+                    error = result.get("error") if isinstance(result, dict) else None
+                    self._on_load_error(error or "加载返回数据异常")
+                    return
                 videos = result.get("videos", [])
+                if not videos:
+                    self._on_load_error("没有加载到新视频")
+                    return
                 self.total = result.get("total", self.total)
-
                 if load_all:
-                    self.videos = videos
-                    self.current_page = 1
-                    self._refresh_table()
+                    self.videos = list(videos)
+                    self._missing_pages = list(result.get("missing_pages", []))
+                    self.current_page = (self.total + self.ps - 1) // self.ps
+                    self._offset = 0
+                    if self._missing_pages:
+                        self.parent_widget.show_notification(
+                            f"有 {len(self._missing_pages)} 页未加载，请稍后点击补加载", "warning")
                 else:
-                    start_idx = len(self.videos)
-                    self.videos.extend(videos)
-                    self.current_page += 1
-                    self.table.blockSignals(True)
-                    for i, video in enumerate(videos):
-                        self._add_video_row(start_idx + i, video)
-                    self.table.blockSignals(False)
-                    self._update_selected_count()
-                    self._sync_header_checkbox()
-                    self._update_header_checkbox_pos()
-
+                    self._offset = len(self.videos) // self._page_size * self._page_size
+                    if self._missing_pages:
+                        self._missing_pages.pop(0)
+                    else:
+                        self.current_page += 1
+                    self.videos.extend(video for video in videos if self._video_key(video) not in self._quality)
                 self._original_videos = list(self.videos)
-                self._update_loaded_label()
-                self.load_more_btn.setVisible(len(self.videos) < self.total)
-
-                if not videos and not load_all:
-                    self.parent_widget.show_notification("没有加载到新视频", "info")
+                self._sync_video_settings()
+                self._refresh_table()
+                self._set_loading_ui(False)
+                self.load_more_btn.setVisible(bool(self._missing_pages) or self.current_page * self.ps < self.total)
+                self.load_more_btn.setText(f"补加载第 {self._missing_pages[0]} 页" if self._missing_pages else "加载更多")
 
             def _on_load_error(self, error_msg):
-                self.loading = False
+                if self._closed:
+                    return
                 self._set_loading_ui(False)
                 self.parent_widget.show_notification(f"加载失败: {error_msg}", "error")
 
@@ -29120,10 +29211,7 @@ class BilibiliDownloader(BaseWindow):
 
                     for idx, row in enumerate(selected_rows):
                         video = dict(self.videos[row])
-                        q_combo = self.table.cellWidget(row, self.COL_QUALITY)
-                        a_combo = self.table.cellWidget(row, self.COL_AUDIO)
-                        qn = q_combo.currentData() if q_combo else self.get_selected_quality()
-                        audio_qn = a_combo.currentData() if a_combo else self.get_selected_audio_quality()
+                        qn, audio_qn = self._quality[self._video_key(self.videos[row])]
 
                         if idx == 0:
                             first_qn = qn
@@ -29200,10 +29288,11 @@ class BilibiliDownloader(BaseWindow):
                     threading.Thread(target=download, daemon=True).start()
 
             def _on_table_item_double_clicked(self, row, column):
+                row += self._offset
                 if row < 0 or row >= len(self.videos):
                     return
                 video = self.videos[row]
-                dialog = VideoDetailDialog(self, video, self.parent_widget)
+                dialog = self.VideoDetailDialog(self, video, self.parent_widget)
                 dialog.exec_()
 
             class VideoDetailDialog(QDialog):
@@ -29404,18 +29493,11 @@ class BilibiliDownloader(BaseWindow):
                     self._drag_pos = None
                     event.accept()
 
-            def closeEvent(self, event):
-                try:
-                    self.image_manager.queue.clear()
-                    self.image_manager.active_count = 0
-                    for loader in self.loaders:
-                        if loader.isRunning():
-                            loader.quit()
-                            loader.wait(1000)
-                    self.loaders.clear()
-                except Exception:
-                    pass
-                event.accept()
+            def _stop_loading(self):
+                self._closed = True
+                self.image_manager.queue.clear()
+                for loader in self.loaders:
+                    loader.requestInterruption()
 
             def mousePressEvent(self, event):
                 if event.button() == Qt.LeftButton:
@@ -29485,6 +29567,7 @@ class BilibiliDownloader(BaseWindow):
                     self.signal_emitter.parse_finished.emit({"success": False, "error": "没有可解析的视频"})
 
         dialog.parse_action_requested.connect(_on_parse_action)
+        self._space_dialog = dialog
         dialog.show()
     
     def update_ui_error(self, error_msg):
@@ -30184,6 +30267,15 @@ class BilibiliDownloader(BaseWindow):
                     logger.warning(f"已解析集数过多（{len(_cards_eps)}），仅展示前 1000 集")
                     _cards_eps = list(_cards_eps)[:1000]
                 self.populate_parsed_cards(_cards_eps)
+                if "linked_episode_index" not in video_info:
+                    from core.parse_request import initial_episode_index
+                    linked = initial_episode_index(video_info, _cards_eps)
+                    if linked is not None:
+                        self.set_selected_episodes([_cards_eps[linked]], announce=False)
+                        for card in self._parsed_cards:
+                            if card["index"] == linked:
+                                card["check"].setChecked(True)
+                                break
             except Exception as _ce:
                 logger.debug(f"渲染解析卡片失败：{_ce}")
             
@@ -30193,7 +30285,7 @@ class BilibiliDownloader(BaseWindow):
             if hasattr(self, 'full_mode_checkbox'):
                 self.full_mode_checkbox.setEnabled(True)
                 
-                if self.full_mode_checkbox.isChecked():
+                if self.full_mode_checkbox.isChecked() and "linked_episode_index" not in video_info:
                     self.auto_select_all_episodes()
                     QTimer.singleShot(500, self.on_full_mode_download)
             
@@ -30592,7 +30684,7 @@ class BilibiliDownloader(BaseWindow):
             _cover_url = cover_url
             _save_path = save_path
             _title = safe_title
-            def download_cover():
+            def download_cover(_save_path=_save_path):
                 try:
                     response = requests.get(_cover_url, timeout=15)
                     response.raise_for_status()
@@ -30673,7 +30765,7 @@ class BilibiliDownloader(BaseWindow):
             _save_path = save_path
             _title = safe_title
             _video_info = video_info
-            def download_cover():
+            def download_cover(_save_path=_save_path):
                 try:
                     response = requests.get(_cover_url, timeout=15)
                     response.raise_for_status()
@@ -31146,6 +31238,19 @@ class BilibiliDownloader(BaseWindow):
             self.selected_danmakus = dialog.get_selected_danmakus()
             self.select_danmaku_btn.setText(f"已选{len(self.selected_danmakus)}条")
             self.select_danmaku_btn.setToolTip("点击修改弹幕选择")
+
+    def _select_link_result(self, info):
+        self.current_video_info = info
+        self.update_ui(info)
+        self._populate_all_in_one_tab(info)
+        source = info.get("bangumi_info") or info.get("cheese_info") or info
+        episodes = source.get("episodes") or source.get("collection") or []
+        index = info["linked_episode_index"]
+        self.set_selected_episodes([episodes[index]], announce=False)
+        for card in getattr(self, "_parsed_cards", []):
+            card["check"].setChecked(card["index"] == index)
+        if hasattr(self, "all_episode_list") and index < self.all_episode_list.count():
+            self.all_episode_list.scrollToItem(self.all_episode_list.item(index))
 
     def on_download(self, content_type=None):
         if not self.current_video_info:
@@ -31669,6 +31774,13 @@ class BilibiliDownloader(BaseWindow):
             pass
 
     def _update_user_info_impl(self, user_info):
+        profile = getattr(self, "_profile_dialog", None)
+        if profile is not None and (profile.account is not self.parser.cookies or user_info.get("login_expired")):
+            profile.close()
+        if self._login_check_pending(user_info):
+            return
+        if hasattr(self, 'logout_btn'):
+            self.logout_btn.setVisible(bool(user_info.get("success")))
         if user_info.get("success"):
             self.user_info_label.setText(user_info.get("uname", user_info.get("msg", "已登录")))
             if user_info.get("is_vip"):
@@ -31692,28 +31804,9 @@ class BilibiliDownloader(BaseWindow):
                     self.login_info_widget.mousePressEvent = handle_click
                 
                 avatar_url = user_info.get("face", "")
-                if avatar_url and hasattr(self, 'avatar_label'):
-                    import threading
-                    def fetch_avatar(url=avatar_url):
-                        try:
-                            headers = {
-                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                                "Referer": "https://www.bilibili.com/"
-                            }
-                            response = requests.get(url, headers=headers, timeout=5, proxies={})
-                            if response.status_code == 200:
-                                se = getattr(self, 'signal_emitter', None)
-                                if se is not None:
-                                    try:
-                                        se.avatar_loaded.emit(response.content)
-                                    except RuntimeError:
-                                        pass
-                        except Exception as e:
-                            logger.error(f"下载头像失败：{e}")
-                    
-                    t = threading.Thread(target=fetch_avatar, daemon=True)
-                    t.start()
-            
+                self._request_avatar(avatar_url)
+            if hasattr(self, "login_caret"):
+                self._set_login_ui_state(True, user_info)
             self._update_resolution_combo(is_login=True, is_vip=user_info.get("is_vip", False))
         else:
             self.user_info_label.setText("未登录")
@@ -31725,8 +31818,10 @@ class BilibiliDownloader(BaseWindow):
             if hasattr(self, 'login_btn'):
                 self.login_btn.show()
             
-            self.load_default_avatar()
-            
+            if hasattr(self, "login_caret"):
+                self._set_login_ui_state(False)
+            else:
+                self.load_default_avatar()
             self._update_resolution_combo(is_login=False, is_vip=False)
     
     def _update_resolution_combo(self, is_login=False, is_vip=False):
@@ -31755,22 +31850,12 @@ class BilibiliDownloader(BaseWindow):
             self.hide_cookie_ui()
             
             if user_info and user_info.get("success"):
-                self.parser.user_info = user_info
                 self.update_user_info(user_info)
-                self._apply_user_info_to_ui(user_info)
             elif hasattr(self, 'parser') and self.parser and self.parser.cookies:
-                def _fetch_and_refresh():
-                    try:
-                        ui = self.parser.get_user_info(force_refresh=True)
-                        if ui and ui.get("success"):
-                            self.parser.user_info = ui
-                            run_on_main_thread(lambda: self.update_user_info(ui))
-                            run_on_main_thread(lambda: self._apply_user_info_to_ui(ui))
-                        else:
-                            run_on_main_thread(lambda: self._apply_user_info_to_ui(None))
-                    except Exception:
-                        run_on_main_thread(lambda: self._apply_user_info_to_ui(None))
-                threading.Thread(target=_fetch_and_refresh, daemon=True).start()
+                if user_info and not user_info.get("success"):
+                    self.login_info_label.setText("登录状态待确认")
+                    return
+                self.signal_emitter.load_user_info.emit()
                 self.login_info_label.setText("加载中...")
                 self.login_info_label.setStyleSheet(scale_style("color: #9ca3af; font-size: 15px;"))
             else:
@@ -31894,11 +31979,7 @@ class BilibiliDownloader(BaseWindow):
                         def _fetch_user_info():
                             try:
                                 ui = self.parser.get_user_info(force_refresh=True)
-                                if ui and ui.get("success"):
-                                    self.parser.user_info = ui
-                                    run_on_main_thread(lambda: self._apply_user_info_to_ui(ui))
-                                else:
-                                    run_on_main_thread(lambda: self._apply_user_info_to_ui(None))
+                                run_on_main_thread(lambda: self._apply_user_info_to_ui(ui))
                             except Exception:
                                 run_on_main_thread(lambda: self._apply_user_info_to_ui(None))
                         threading.Thread(target=_fetch_user_info, daemon=True).start()
@@ -31913,7 +31994,21 @@ class BilibiliDownloader(BaseWindow):
             else:
                 self._apply_user_info_to_ui(None)
     
+    def _login_check_pending(self, info):
+        parser = getattr(self, 'parser', None)
+        if not parser or not parser.cookies.get('SESSDATA'):
+            return False
+        if info and (info.get("success") or info.get("login_expired")):
+            return False
+        for label_name in ("login_info_label", "user_info_label"):
+            label = getattr(self, label_name, None)
+            if label and label.text() == "加载中...":
+                label.setText("登录状态待确认")
+        return True
+
     def _apply_user_info_to_ui(self, user_info):
+        if self._login_check_pending(user_info):
+            return
         try:
             if user_info and user_info.get("success"):
                 if hasattr(self, 'login_btn'):
@@ -31927,26 +32022,7 @@ class BilibiliDownloader(BaseWindow):
                     % _BRAND_TOKENS["TEXT"]))
                 
                 avatar_url = user_info.get("face", "")
-                if avatar_url:
-                    def fetch_avatar(url=avatar_url):
-                        try:
-                            headers = {
-                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                                "Referer": "https://www.bilibili.com/"
-                            }
-                            response = requests.get(url, headers=headers, timeout=5, proxies={})
-                            if response.status_code == 200:
-                                se = getattr(self, 'signal_emitter', None)
-                                if se is not None:
-                                    try:
-                                        se.avatar_loaded.emit(response.content)
-                                    except RuntimeError:
-                                        pass
-                        except Exception as e:
-                            logger.error(f"下载头像失败：{e}")
-                    t = threading.Thread(target=fetch_avatar, daemon=True)
-                    t.start()
-                
+                self._request_avatar(avatar_url)
                 self.login_info_widget.setCursor(QCursor(Qt.PointingHandCursor))
                 def handle_click(event):
                     self.on_user_info_click(event)
@@ -31996,7 +32072,33 @@ class BilibiliDownloader(BaseWindow):
             
             self.load_default_avatar()
 
-    def on_avatar_loaded(self, avatar_data):
+    def _request_avatar(self, url):
+        if not url:
+            self.load_default_avatar()
+            return
+        if getattr(self, "_avatar_url", None) == url:
+            return
+        self._avatar_url = url
+
+        def fetch():
+            try:
+                response = requests.get(url, headers={"Referer": "https://www.bilibili.com/"},
+                                        timeout=(2, 3), proxies={})
+                response.raise_for_status()
+                data = response.content
+            except Exception:
+                data = b""
+            if self._avatar_url == url:
+                try:
+                    self.signal_emitter.avatar_loaded.emit(url, data)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=fetch, daemon=True, name="account-avatar").start()
+
+    def on_avatar_loaded(self, url, avatar_data):
+        if getattr(self, "_avatar_url", None) != url:
+            return
         try:
             pixmap = QPixmap()
             if pixmap.loadFromData(avatar_data) and not pixmap.isNull():
@@ -32018,29 +32120,11 @@ class BilibiliDownloader(BaseWindow):
             self.load_default_avatar()
 
     def load_default_avatar(self):
-        import threading
-        def fetch_default():
-            try:
-                url = "https://static.hdslb.com/images/member/noface.gif"
-                headers = {
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Referer": "https://www.bilibili.com/"
-                }
-                response = requests.get(url, headers=headers, timeout=5, proxies={})
-                if response.status_code == 200:
-                    se = getattr(self, 'signal_emitter', None)
-                    if se is not None:
-                        try:
-                            se.avatar_loaded.emit(response.content)
-                        except RuntimeError:
-                            pass
-            except Exception as e:
-                try:
-                    logger.debug(f"加载默认头像失败：{e}")
-                except Exception:
-                    pass
-        t = threading.Thread(target=fetch_default, daemon=True)
-        t.start()
+        # 登录失败或服务端返回非图片时直接使用本地占位，避免默认头像反复下载。
+        self._avatar_url = None
+        if hasattr(self, "avatar_label"):
+            self.avatar_label.clear()
+            self.avatar_label.setText("●")
 
     def load_avatar(self, avatar_url):
         logger.debug("开始\1")
@@ -32123,7 +32207,7 @@ class BilibiliDownloader(BaseWindow):
 
     def _update_download_progress_impl(self, progress, status):
         if not hasattr(self, 'last_main_progress') or progress % 5 == 0 or progress == 100 or self.last_main_status != status:
-            self.main_progress.setValue(progress)
+            self.main_progress.setValue(int(progress))
             self.status_label.setText(status)
             
             self.last_main_progress = progress
@@ -32870,6 +32954,7 @@ class BilibiliDownloader(BaseWindow):
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        self._sync_floating_ball_state(event)
         if event.type() == QEvent.WindowStateChange:
             if hasattr(self, 'maximize_btn'):
                 if self.isMaximized():
@@ -33013,6 +33098,7 @@ class BilibiliDownloader(BaseWindow):
                 return
         except Exception:
             pass
+        self._link_selection.shutdown()
         try:
             if hasattr(self, 'live_tab') and self.live_tab:
                 try:
@@ -33473,6 +33559,8 @@ class BilibiliDownloader(BaseWindow):
         self._batch_stat_fail = 0
         self._batch_last_info = None
         self._batch_infos = []
+        from core.parse_request import resolve_page
+        requested_page, _b_mode, _b_range = self._parse_options()
 
         try:
             self.status_label.setText(f"开始批量解析{len(urls)}个链接...")
@@ -33946,14 +34034,7 @@ class BilibiliDownloader(BaseWindow):
 
                     def _cancel_check():
                         return self.parse_cancelled or self.parse_stopped
-                    _b_ep = getattr(self, 'episode_page_spin', None)
-                    _b_ep = _b_ep.value() if _b_ep else 0
-                    _b_mode = getattr(self, 'parse_mode_combo', None)
-                    _b_mode = _b_mode.currentData() if _b_mode else None
-                    if _b_mode == "auto":
-                        _b_mode = None
-                    _b_range = getattr(self, 'episode_range_edit', None)
-                    _b_range = _b_range.text().strip() if _b_range else ""
+                    _b_ep = resolve_page(media_parse_video_info, requested_page, _b_mode, _b_range)
                     media_info = self.parser.parse_media(
                         media_type, media_id, False,
                         cancel_check=_cancel_check,
@@ -33964,7 +34045,10 @@ class BilibiliDownloader(BaseWindow):
                     if self.parse_cancelled or self.parse_stopped:
                         self.signal_emitter.batch_parse_result.emit(link_data, False, "用户停止解析")
                         return
-                    self.signal_emitter.batch_parse_result.emit(link_data, True, media_info)
+                    if media_info.get("success"):
+                        self.signal_emitter.batch_parse_result.emit(link_data, True, media_info)
+                    else:
+                        self.signal_emitter.batch_parse_result.emit(link_data, False, media_info.get("error") or "解析失败")
                 except Exception as e:
                     self.signal_emitter.batch_parse_result.emit(link_data, False, f"解析失败：{str(e)}")
                 finally:
@@ -34247,11 +34331,6 @@ class BilibiliDownloader(BaseWindow):
             link_data['status_label'].setStyleSheet("color: #f56c6c;")
             link_data['title_label'].setText(f"错误：{video_info}")
 
-    def browse_settings_path(self, path_edit):
-        path = self.show_custom_file_dialog("选择默认保存路径")
-        if path:
-            path_edit.setText(path)
-
     def browse_path(self):
         path = self.show_custom_file_dialog("选择保存路径")
         if path:
@@ -34381,7 +34460,6 @@ class BilibiliDownloader(BaseWindow):
             QToolBar#navBar QToolButton:pressed {
                 background-color: #dbe9ff;
             }
-            /* 操作行：视图切换 + 搜索，与导航行分开，避免全部挤在一行 */
             QWidget#actionBar {
                 background-color: #fbfcfe;
                 border-bottom: 1px solid #e8e8e8;
@@ -35361,6 +35439,22 @@ class BilibiliDownloader(BaseWindow):
         
         qr_thread = None
         qrcode_key = None
+
+        # QThread.quit 无法中断 HTTP 请求，保留线程到 finished，只处理最新结果。
+        def start_worker(worker):
+            workers = self.__dict__.setdefault("_login_workers", set())
+            workers.add(worker)
+            worker.finished.connect(lambda: workers.discard(worker))
+            worker.start()
+
+        def stop_workers():
+            nonlocal login_poll_thread, qr_thread
+            if login_poll_thread:
+                login_poll_thread.stop()
+            login_poll_thread = None
+            qr_thread = None
+
+        login_dialog.finished.connect(stop_workers)
         last_click_time = 0
         _qr_timeout_regen = [0]
         
@@ -35373,13 +35467,12 @@ class BilibiliDownloader(BaseWindow):
                 user_info = video_info.get("user_info", {})
                 if user_info.get("success"):
                     
-                    self.load_local_cookie()
-                    self.parser.user_info = user_info
                     self.show_notification("登录成功！", "success")
                     
                     self._on_login_success_refresh(user_info)
                 else:
-                    self.show_notification(f"登录成功但获取用户信息失败：{user_info.get('msg')}", "warning")
+                    self.show_notification("登录成功，暂时无法刷新资料", "warning")
+                    self._login_check_pending(user_info)
                 
                 if login_poll_thread and login_poll_thread.isRunning():
                     login_poll_thread.stop()
@@ -35556,8 +35649,6 @@ class BilibiliDownloader(BaseWindow):
                             def _on_verify_done(lr):
                                 if lr.get("success"):
                                     ui = lr.get("user_info", {})
-                                    if ui.get("success"):
-                                        self.parser.user_info = ui
                                     self.show_notification("登录成功！", "success")
                                     self._on_login_success_refresh(ui)
                                     login_dialog.accept()
@@ -35594,7 +35685,6 @@ class BilibiliDownloader(BaseWindow):
                     
                     if login_poll_thread and login_poll_thread.isRunning():
                         login_poll_thread.stop()
-                        login_poll_thread.wait(500)
                         login_poll_thread = None
                     
                     def on_qr_status_clicked():
@@ -35610,6 +35700,8 @@ class BilibiliDownloader(BaseWindow):
         
         def get_qrcode():
             nonlocal login_poll_thread, qr_thread, last_click_time, qrcode_key
+            if self.login_dialog is not login_dialog:
+                return
             try:
                 current_time = time.time()
                 if current_time - last_click_time < 2:
@@ -35622,25 +35714,13 @@ class BilibiliDownloader(BaseWindow):
                 qr_code_label.setPixmap(QPixmap())
                 
                 
-                if login_poll_thread:
-                    if login_poll_thread.isRunning():
-                        login_poll_thread.stop()
-                        login_poll_thread.wait(1000)
-                    login_poll_thread = None
-                
-                
-                if qr_thread:
-                    if qr_thread.isRunning():
-                        qr_thread.quit()
-                        qr_thread.wait(1000)
-                    qr_thread = None
-                
-                
-                qr_thread = QRCodeThread(self.parser)
-                qr_thread.qrcode_ready.connect(on_qr_generated)
-                qr_thread.error.connect(on_qr_error)
-                qr_thread.start()
-                
+                stop_workers()
+                qrcode_key = None
+                qr_thread = worker = QRCodeThread(self.parser)
+                worker.qrcode_ready.connect(
+                    lambda info, data: on_qr_generated(info, data) if qr_thread is worker else None)
+                worker.error.connect(lambda msg: on_qr_error(msg) if qr_thread is worker else None)
+                start_worker(worker)
             except Exception as e:
                 error_msg = str(e)
                 logger.warning(f"二维码登录异常: {error_msg}")
@@ -35665,10 +35745,7 @@ class BilibiliDownloader(BaseWindow):
                     
                     qrcode_key = qrcode_video_info.get("qrcode_key")
                     
-                    from utils import LoginPollThread
-                    login_poll_thread = LoginPollThread(self.parser, qrcode_key)
-                    login_poll_thread.status_signal.connect(on_login_status_update)
-                    login_poll_thread.start()
+                    start_poll()
                 else:
                     qr_code_label.setText("二维码\n生成失败")
                     qr_code_label.setAlignment(Qt.AlignCenter)
@@ -35698,20 +35775,19 @@ class BilibiliDownloader(BaseWindow):
         refresh_status_btn.setMinimumWidth(scale(100))
         refresh_status_btn.setStyleSheet(scale_style("background-color: #60a5fa; color: white; font-weight: 500; font-size: 15px; border-radius: 0; padding: 0 12px;"))
         
+        def start_poll():
+            nonlocal login_poll_thread
+            login_poll_thread = worker = LoginPollThread(self.parser, qrcode_key)
+            worker.status_signal.connect(
+                lambda info: on_login_status_update(info) if login_poll_thread is worker else None)
+            start_worker(worker)
+
         def on_refresh_status():
-            nonlocal login_poll_thread, qrcode_key
             if qrcode_key:
                 qr_status.setText("刷新状态中...")
-                
-                from utils import LoginPollThread
-                if login_poll_thread and login_poll_thread.isRunning():
-                    login_poll_thread.stop()
-                    login_poll_thread.wait(1000)
-                
-                login_poll_thread = LoginPollThread(self.parser, qrcode_key)
-                login_poll_thread.status_signal.connect(on_login_status_update)
-                login_poll_thread.start()
-        
+                if not login_poll_thread or not login_poll_thread.isRunning():
+                    start_poll()
+
         refresh_status_btn.clicked.connect(on_refresh_status)
         buttons_layout.addWidget(refresh_status_btn)
         
@@ -35735,27 +35811,6 @@ class BilibiliDownloader(BaseWindow):
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(scale(20), scale(20), scale(20), scale(20))
         right_layout.setSpacing(scale(15))
-        
-        
-        def on_dialog_close():
-            try:
-                _save_login_form()
-            except Exception:
-                pass
-            
-            if login_poll_thread:
-                if login_poll_thread.isRunning():
-                    login_poll_thread.stop()
-                    login_poll_thread.wait(1000)
-                login_poll_thread = None
-            
-            if qr_thread:
-                if qr_thread.isRunning():
-                    qr_thread.quit()
-                    qr_thread.wait(1000)
-                qr_thread = None  
-        
-        login_dialog.closeEvent = on_dialog_close
         
         
         tab_widget = QWidget()
@@ -36162,14 +36217,7 @@ class BilibiliDownloader(BaseWindow):
         
         
         def on_dialog_close(event):
-            
-            if login_poll_thread and login_poll_thread.isRunning():
-                login_poll_thread.stop()
-            
-            if qr_thread and qr_thread.isRunning():
-                qr_thread.quit()
-                qr_thread.wait(1000)  
-            
+            stop_workers()
             login_dialog.accept()
             self.login_dialog = None
             event.ignore()  
@@ -36267,8 +36315,6 @@ class BilibiliDownloader(BaseWindow):
                             def _handle_result():
                                 if video_info.get("success"):
                                     user_info = video_info.get("user_info", {})
-                                    if user_info.get("success"):
-                                        self.parser.user_info = user_info
                                     self.show_notification("登录成功！", "success")
                                     self._on_login_success_refresh(user_info)
                                     login_dialog_ref.hide()
@@ -36477,8 +36523,6 @@ class BilibiliDownloader(BaseWindow):
                                                 def _on_verify_done(login_result):
                                                     if login_result.get("success"):
                                                         user_info = login_result.get("user_info", {})
-                                                        if user_info.get("success"):
-                                                            self.parser.user_info = user_info
                                                         self.show_notification("登录成功！", "success")
                                                         self._on_login_success_refresh(user_info)
                                                         login_dialog_ref.accept()
@@ -36529,7 +36573,7 @@ class BilibiliDownloader(BaseWindow):
                             run_on_main_thread(_handle_result)
                         except Exception as e:
                             logger.error(f"账号密码登录失败：{str(e)}")
-                            run_on_main_thread(lambda: self.show_notification(f"登录失败：{str(e)}", "error"))
+                            run_on_main_thread(lambda e=e: self.show_notification(f"登录失败：{str(e)}", "error"))
 
                     threading.Thread(target=_do_login, daemon=True).start()
 
@@ -36682,8 +36726,6 @@ class BilibiliDownloader(BaseWindow):
                 sms_login_btn.setEnabled(True)
                 if video_info.get("success"):
                     user_info = video_info.get("user_info", {})
-                    if user_info.get("success"):
-                        self.parser.user_info = user_info
                     self.show_notification("登录成功！", "success")
                     self._on_login_success_refresh(user_info)
                     login_dialog_ref.accept()
@@ -36848,8 +36890,6 @@ class BilibiliDownloader(BaseWindow):
                             def _on_verify2_done(lr2):
                                 if lr2.get("success"):
                                     ui2 = lr2.get("user_info", {})
-                                    if ui2.get("success"):
-                                        self.parser.user_info = ui2
                                     self.show_notification("登录成功！", "success")
                                     self._on_login_success_refresh(ui2)
                                     login_dialog_ref.hide()
@@ -36947,7 +36987,6 @@ class BilibiliDownloader(BaseWindow):
             self._create_settings_dialog()
     
     SETTINGS_QSS = """
-        /* 分组卡片：柔和底色 + 淡边框，标题用强调色 */
         QGroupBox {
             background-color: #fbfcfe;
             border: 1px solid #e8ecf3;
@@ -36966,7 +37005,6 @@ class BilibiliDownloader(BaseWindow):
             color: #2563eb;
             background-color: #fbfcfe;
         }
-        /* 设置内的文字跟随全局字号（此前这里写死 12px，把设置里的 */
         QGroupBox QLabel { font-size: 15px; color: #4b5563; font-weight: 400; }
         /* 垂直留白必须写在 QGroupBox QCheckBox 这一级 */
         QGroupBox QCheckBox {
@@ -36976,7 +37014,6 @@ class BilibiliDownloader(BaseWindow):
         }
         QGroupBox QRadioButton { font-size: 15px; color: #374151; font-weight: 400; }
 
-        /* 设置页复选框：加大勾选框尺寸，留出充足点击区域 */
         QCheckBox[settingsCheck="true"] {
             padding: 8px 10px 8px 4px;
             spacing: 10px;
@@ -36997,7 +37034,6 @@ class BilibiliDownloader(BaseWindow):
             border-color: #409eff;
         }
 
-        /* 输入控件统一观感 */
         QGroupBox QLineEdit, QGroupBox QComboBox, QGroupBox QSpinBox,
         QGroupBox QDoubleSpinBox, QGroupBox QTextEdit, QGroupBox QTextBrowser {
             border: 1px solid #dde3ed;
@@ -37013,7 +37049,6 @@ class BilibiliDownloader(BaseWindow):
         }
         QGroupBox QComboBox::drop-down { border: none; width: 20px; }
 
-        /* 侧栏 */
         QListWidget#settingsSidebar {
             background-color: #f6f8fc;
             border: none;
@@ -37325,7 +37360,7 @@ class BilibiliDownloader(BaseWindow):
         window_layout.setContentsMargins(scale(10), scale(10), scale(10), scale(10))
 
         ui_style_row = QHBoxLayout()
-        ui_style_hint = QLabel("界面与外观都在「主题」里选：原版 = 顶部标签，新版 = 左侧导航。")
+        ui_style_hint = QLabel("在「主题」中选择原版、新版或现代侧栏。切换布局后请重启软件。")
         ui_style_hint.setWordWrap(True)
         ui_style_hint.setStyleSheet(scale_style(
             "color: #5b5573; font-size: 13px; line-height: 160%;"))
@@ -37333,7 +37368,6 @@ class BilibiliDownloader(BaseWindow):
         ui_style_row.addWidget(ui_style_hint, 1)
         window_layout.addLayout(ui_style_row)
         
-        import ui as ui_module
         current_scale = global_dpi_scale * global_ui_shrink
         saved_scale = self.config.get_app_setting("custom_ui_scale", "")
         if saved_scale:
@@ -38307,6 +38341,8 @@ class BilibiliDownloader(BaseWindow):
 
         clipboard_detect_checkbox = self._settings_checkbox(_dlg_ref, "自动检测剪贴板中的B站链接")
         clipboard_detect_checkbox.setChecked(self.config.get_app_setting("clipboard_auto_detect", True))
+        auto_link_checkbox = self._settings_checkbox(_dlg_ref, "复制或粘贴链接后仅选中对应视频（不自动下载）")
+        auto_link_checkbox.setChecked(self.config.get_app_setting("auto_select_link", True))
 
         remember_login_checkbox = self._settings_checkbox(_dlg_ref, "记住登录账号密码")
         remember_login_checkbox.setChecked(self.config.get_app_setting("remember_login", True))
@@ -38321,6 +38357,7 @@ class BilibiliDownloader(BaseWindow):
             show_recording_tray_checkbox,
             hevc_not_support_ask_checkbox,
             clipboard_detect_checkbox,
+            auto_link_checkbox,
             remember_login_checkbox,
         ], columns=2)
         
@@ -38464,35 +38501,7 @@ class BilibiliDownloader(BaseWindow):
         """))
 
         def on_package_logs():
-            package_log_btn.setEnabled(False)
-            package_log_btn.setText("打包中...")
-            def _do_package():
-                try:
-                    from logger_config import package_logs, get_log_total_size
-                    path = package_logs()
-                    if path and os.path.exists(path):
-                        size_kb = os.path.getsize(path) / 1024
-                        def _on_success():
-                            self.show_notification(f"日志已打包 ({size_kb:.0f} KB)", "success")
-                            refresh_log_info()
-                            package_log_btn.setEnabled(True)
-                            package_log_btn.setText("打包日志")
-                        run_on_main_thread(_on_success)
-                    else:
-                        def _on_fail():
-                            self.show_notification("打包失败，没有可用的日志文件", "error")
-                            package_log_btn.setEnabled(True)
-                            package_log_btn.setText("打包日志")
-                        run_on_main_thread(_on_fail)
-                except Exception as e:
-                    err_msg = str(e)
-                    def _on_error():
-                        self.show_notification(f"打包失败: {err_msg}", "error")
-                        package_log_btn.setEnabled(True)
-                        package_log_btn.setText("打包日志")
-                    run_on_main_thread(_on_error)
-            import threading
-            threading.Thread(target=_do_package, daemon=True).start()
+            _export_support_logs(self, package_log_btn, on_saved=refresh_log_info)
 
         def on_clear_logs():
             try:
@@ -38510,37 +38519,7 @@ class BilibiliDownloader(BaseWindow):
                 self.show_notification(f"清理失败: {str(e)}", "error")
 
         def on_copy_logs():
-            copy_log_btn.setEnabled(False)
-            copy_log_btn.setText("打包中...")
-            def _do_package():
-                try:
-                    from logger_config import package_logs
-                    zip_path = package_logs()
-                    def _on_done():
-                        if zip_path:
-                            try:
-                                from logger_config import _copy_path_to_clipboard
-                                ok = _copy_path_to_clipboard(zip_path)
-                                if ok:
-                                    self.show_notification("日志压缩包路径已复制到剪贴板，可直接粘贴发送", "success")
-                                else:
-                                    self.show_notification("复制失败，请手动复制日志文件夹", "error")
-                            except Exception as clip_err:
-                                self.show_notification(f"复制失败: {clip_err}", "error")
-                        else:
-                            self.show_notification("日志打包失败，没有可打包的日志文件", "error")
-                        copy_log_btn.setEnabled(True)
-                        copy_log_btn.setText("复制到剪贴板")
-                    run_on_main_thread(_on_done)
-                except Exception as e:
-                    err_msg = str(e)
-                    def _on_error():
-                        self.show_notification(f"打包失败: {err_msg}", "error")
-                        copy_log_btn.setEnabled(True)
-                        copy_log_btn.setText("复制到剪贴板")
-                    run_on_main_thread(_on_error)
-            import threading
-            threading.Thread(target=_do_package, daemon=True).start()
+            _export_support_logs(self, copy_log_btn, copy=True)
 
         package_log_btn.clicked.connect(on_package_logs)
         clear_log_btn.clicked.connect(on_clear_logs)
@@ -39589,16 +39568,7 @@ class BilibiliDownloader(BaseWindow):
         """))
 
         def _export_logs():
-            try:
-                from logger_config import package_logs
-                path = package_logs()
-                if path:
-                    self.show_notification(f"日志已导出：{os.path.basename(path)}", "success")
-                else:
-                    self.show_notification("日志导出失败", "error")
-            except Exception as _e:
-                logger.error(f"导出日志失败: {_e}")
-                self.show_notification(f"导出日志失败：{_e}", "error")
+            _export_support_logs(self, _fb_log_btn)
 
         _fb_log_btn.clicked.connect(_export_logs)
         feedback_btn_row.addWidget(_fb_log_btn)
@@ -39918,6 +39888,7 @@ class BilibiliDownloader(BaseWindow):
             self.config.set_app_setting("hevc_not_supported_ask", hevc_not_support_ask_checkbox.isChecked())
             self.config.set_app_setting("file_dialog_style", file_dialog_combo.currentData())
 
+            self.config.set_app_setting("auto_select_link", auto_link_checkbox.isChecked())
             self.config.set_app_setting("clipboard_auto_detect", clipboard_detect_checkbox.isChecked())
             self.config.set_app_setting("remember_login", remember_login_checkbox.isChecked())
             self._apply_clipboard_auto_detect(clipboard_detect_checkbox.isChecked())
@@ -39980,9 +39951,15 @@ class BilibiliDownloader(BaseWindow):
 
             def _spawn():
                 try:
-                    subprocess.Popen(_cmd, **subprocess_no_window_kwargs())
+                    env = os.environ.copy()
+                    if getattr(sys, 'frozen', False):
+                        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                    subprocess.Popen(_cmd, env=env, **subprocess_no_window_kwargs())
                 except Exception as _e:
                     logger.error(f"重启失败: {_e}")
+                    self.show()
+                    self.show_notification(f"重启失败: {_e}", "error")
+                    return
                 QApplication.instance().quit()
 
             t.timeout.connect(_spawn)
@@ -39995,374 +39972,152 @@ class BilibiliDownloader(BaseWindow):
             self.show_notification(f"重启失败: {str(e)}", "error")
     
     def on_user_info_click(self, event=None):
-        self.show_notification("正在获取用户信息...", "info")
+        parser = getattr(self, "parser", None)
+        if parser is None or not parser.cookies.get("SESSDATA"):
+            self.show_notification("请先登录", "info")
+            return
+        dialog = getattr(self, "_profile_dialog", None)
+        if dialog is None or dialog.account is not parser.cookies:
+            if dialog is not None:
+                dialog.close()
+            dialog = ProfileDialog(parser, self)
+            self._profile_dialog = dialog
 
-        def _do_fetch():
-            try:
-                user_info = self.parser.get_user_info()
-                if not user_info.get("success"):
-                    return {"fetch_error": "获取用户信息失败：未登录或Cookie失效"}
-                try:
-                    user_detail = self.parser.get_user_detail()
-                    if user_detail.get("success"):
-                        return {"user_detail": user_detail, "user_info": user_info}
-                    else:
-                        user_detail = {
-                            "success": True,
-                            "mid": user_info.get("mid", ""),
-                            "name": user_info.get("uname", "未知用户"),
-                            "sex": "保密",
-                            "face": user_info.get("face", ""),
-                            "sign": "无签名",
-                            "level": user_info.get("level", 0),
-                            "coins": 0,
-                            "vip": {"status": 1 if user_info.get("is_vip") else 0}
-                        }
-                        return {"user_detail": user_detail, "user_info": user_info}
-                except Exception:
-                    user_detail = {
-                        "success": True,
-                        "mid": user_info.get("mid", ""),
-                        "name": user_info.get("uname", "未知用户"),
-                        "sex": "保密",
-                        "face": user_info.get("face", ""),
-                        "sign": "无签名",
-                        "level": user_info.get("level", 0),
-                        "coins": 0,
-                        "vip": {"status": 1 if user_info.get("is_vip") else 0}
-                    }
-                    return {"user_detail": user_detail, "user_info": user_info}
-            except Exception as e:
-                return {"fetch_error": str(e)}
+            def forget():
+                if self._profile_dialog is dialog:
+                    self._profile_dialog = None
 
-        def _on_fetch_done(result):
-            if "fetch_error" in result:
-                self.show_notification(result["fetch_error"], "error")
-                return
-            self.show_user_info_window(result["user_detail"])
-
-        def _run_fetch():
-            result = _do_fetch()
-            run_on_main_thread(lambda: _on_fetch_done(result))
-
-        threading.Thread(target=_run_fetch, daemon=True).start()
-    
-    def show_user_info_window(self, user_detail):
-        try:
-            print("开始显示用户信息窗口")
-            dialog = QDialog(self)
-            dialog.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
-            make_resizable(dialog)
-            dialog.setAutoFillBackground(True)
-            dialog.setWindowTitle("个人中心")
-            screen = QApplication.primaryScreen()
-            if screen:
-                sg = screen.availableGeometry()
-                dialog.setMinimumSize(max(scale(500), int(sg.width() * 0.3)), max(scale(400), int(sg.height() * 0.3)))
-            else:
-                dialog.setMinimumSize(scale(500), scale(400))
-        
-            try:
-                apply_window_icon(dialog, self.config)
-            except Exception:
-                pass
-            
-            custom_style = get_base_style() + scale_style("""
-                QDialog {
-                    background-color: white;
-                    border: 2px solid #409eff;
-                    border-radius: 0;
-                }
-                QLabel#windowTitle {
-                    font-size: 15px;
-                    font-weight: 600;
-                    color: white;
-                }
-                QPushButton#minimizeBtn {
-                    background-color: transparent;
-                    color: white;
-                    font-size: 15px;
-                    padding: 4px 8px;
-                    border-radius: 0;
-                }
-                QPushButton#minimizeBtn:hover {
-                    background-color: rgba(255, 255, 255, 0.2);
-                }
-                QPushButton#closeBtn {
-                    background-color: transparent;
-                    color: white;
-                    font-size: 15px;
-                    padding: 4px 8px;
-                    border-radius: 0;
-                }
-                QPushButton#closeBtn:hover {
-                    background-color: rgba(255, 0, 0, 0.3);
-                }
-            """)
-            dialog.setStyleSheet(custom_style)
-            
-            main_layout = QVBoxLayout(dialog)
-            main_layout.setContentsMargins(scale(2), scale(0), scale(2), scale(2))
-            main_layout.setSpacing(scale(0))
-            
-            dialog.mousePressEvent = lambda event: setattr(dialog, 'mouse_pos', event.globalPos() - dialog.pos())
-            dialog.mouseMoveEvent = lambda event: dialog.move(event.globalPos() - getattr(dialog, 'mouse_pos', QPoint(0, 0)))
-            
-            title_bar = QWidget()
-            title_bar.setStyleSheet(scale_style("background-color: #409eff; color: white; min-height: 36px; border-radius: 0; border-radius: 0;"))
-            title_layout = QHBoxLayout(title_bar)
-            title_layout.setContentsMargins(scale(12), scale(0), scale(8), scale(0))
-            title_layout.setSpacing(scale(6))
-            
-            window_title = QLabel("个人中心")
-            window_title.setObjectName("windowTitle")
-            title_layout.addWidget(window_title, stretch=1)
-            
-            minimize_btn = QPushButton("_")
-            minimize_btn.setObjectName("minimizeBtn")
-            minimize_btn.clicked.connect(dialog.showMinimized)
-            title_layout.addWidget(minimize_btn)
-            
-            close_btn = QPushButton("×")
-            close_btn.setObjectName("closeBtn")
-            close_btn.clicked.connect(dialog.close)
-            title_layout.addWidget(close_btn)
-            
-            main_layout.addWidget(title_bar)
-            
-            content_widget = QWidget()
-            content_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            content_layout = QVBoxLayout(content_widget)
-            content_layout.setContentsMargins(scale(0), scale(0), scale(0), scale(0))
-            content_layout.setSpacing(scale(0))
-            
-            web_view = _get_web_engine_view_cls()()
-            web_view.setStyleSheet("border: none;")
-            web_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            content_layout.addWidget(web_view)
-            
-            main_layout.addWidget(content_widget, stretch=1)
-            
-            username = user_detail.get("name", "未知用户")
-            mid = user_detail.get("mid", "未知")
-            level = user_detail.get("level", 0)
-            vip = user_detail.get("vip", {})
-            vip_status = vip.get("status", 0)
-            vip_type = vip.get("type", 0)
-            sign = user_detail.get("sign", "无签名")
-            sex = user_detail.get("sex", "保密")
-            coins = user_detail.get("coins", 0)
-            is_senior_member = user_detail.get("is_senior_member", 0)
-            jointime = user_detail.get("jointime", 0)
-            birthday = user_detail.get("birthday", "")
-            
-            if jointime > 0:
-                register_time = time.strftime("%Y-%m-%d", time.localtime(jointime))
-            else:
-                register_time = "未知"
-            
-            birthday_text = birthday if birthday else "未设置"
-            
-            if vip_status == 1:
-                vip_type_text = "年度会员" if vip_type == 2 else "月度会员"
-            else:
-                vip_type_text = "未开通"
-            
-            senior_text = "是" if is_senior_member == 1 else "否"
-            
-            vip_status_text = "大会员" if vip_status == 1 else "普通用户"
-            
-            avatar_url = user_detail.get("face", "https://i2.hdslb.com/bfs/face/member/noface.jpg")
-            
-            html = '''
-            <!DOCTYPE html>
-            <html lang="zh-CN">
-            <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>个人中心</title>
-                <style>
-                    * {{ 
-                        margin: 0;
-                        padding: 0;
-                        box-sizing: border-box;
-                    }}
-                    body {{ 
-                        font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
-                        background-color: #f8f9fa;
-                        color: #333;
-                        line-height: 1.5;
-                    }}
-                    .container {{ 
-                        padding: 20px;
-                    }}
-                    .profile-header {{ 
-                        background-color: #00a1d6;
-                        border-radius: 0;
-                        padding: 20px;
-                        margin-bottom: 16px;
-                        color: white;
-                        display: flex;
-                        align-items: center;
-                        gap: 20px;
-                    }}
-                    .avatar {{ 
-                        width: 80px;
-                        height: 80px;
-                        border-radius: 50%;
-                        background-color: white;
-                        overflow: hidden;
-                        border: 2px solid rgba(255, 255, 255, 0.3);
-                    }}
-                    .avatar img {{
-                        width: 100%;
-                        height: 100%;
-                        object-fit: cover;
-                    }}
-                    .basic-info {{
-                        display: flex;
-                        flex-direction: column;
-                        gap: 5px;
-                    }}
-                    .username {{
-                        font-size: 17px;
-                        font-weight: 600;
-                    }}
-                    .uid, .level, .vip-status {{
-                        font-size: 15px;
-                        opacity: 0.9;
-                    }}
-                    .info-section {{ 
-                        background-color: white;
-                        border-radius: 0;
-                        padding: 20px;
-                        border: 1px solid #e0e0e0;
-                    }}
-                    .sign {{ 
-                        background-color: #f5f5f5;
-                        border-left: 3px solid #00a1d6;
-                        padding: 12px;
-                        border-radius: 0;
-                        margin-bottom: 16px;
-                        font-size: 15px;
-                        color: #555;
-                        line-height: 1.5;
-                    }}
-                    .section-title {{ 
-                        font-size: 15px;
-                        font-weight: 600;
-                        color: #333;
-                        margin-bottom: 16px;
-                        padding-bottom: 8px;
-                        border-bottom: 1px solid #e0e0e0;
-                    }}
-                    .detail-grid {{ 
-                        display: grid;
-                        grid-template-columns: repeat(3, 1fr);
-                        gap: 16px;
-                    }}
-                    .info-item {{
-                        display: flex;
-                        flex-direction: column;
-                        gap: 3px;
-                    }}
-                    .info-label {{
-                        font-size: 15px;
-                        color: #888;
-                        font-weight: 500;
-                    }}
-                    .info-value {{ 
-                        font-size: 15px;
-                        color: #333;
-                        font-weight: 500;
-                    }}
-                    @media (max-width: 768px) {{ 
-                        .detail-grid {{ 
-                            grid-template-columns: repeat(2, 1fr);
-                        }}
-                        .profile-header {{ 
-                            flex-direction: column;
-                            text-align: center;
-                            gap: 15px;
-                        }}
-                    }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="profile-header">
-                        <div class="avatar">
-                            <img src="{avatar_url}" alt="头像">
-                        </div>
-                        <div class="basic-info">
-                            <div class="username">{username}</div>
-                            <div class="uid">UID：{mid}</div>
-                            <div class="level">Lv.{level}</div>
-                            <div class="vip-status">{vip_status_text}</div>
-                        </div>
-                    </div>
-                    
-                    <div class="info-section">
-                        <div class="sign">{sign}</div>
-                        
-                        <div class="section-title">详细信息</div>
-                        <div class="detail-grid">
-                            <div class="info-item">
-                                <div class="info-label">性别</div>
-                                <div class="info-value">{sex}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">硬币</div>
-                                <div class="info-value">{coins}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">硬核会员</div>
-                                <div class="info-value">{senior_text}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">注册时间</div>
-                                <div class="info-value">{register_time}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">会员类型</div>
-                                <div class="info-value">{vip_type_text}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">生日</div>
-                                <div class="info-value">{birthday_text}</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </body>
-            </html>
-            '''
-            
-            html = html.format(
-                avatar_url=avatar_url,
-                username=username,
-                mid=mid,
-                level=level,
-                vip_status_text=vip_status_text,
-                sign=sign,
-                sex=sex,
-                coins=coins,
-                senior_text=senior_text,
-                register_time=register_time,
-                vip_type_text=vip_type_text,
-                birthday_text=birthday_text
-            )
-            
-            web_view.setHtml(html)
-            
+            dialog.finished.connect(forget)
             dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-        except Exception as e:
-            logger.warning(f"打开个人中心异常: {e}")
-            import traceback
-            logger.debug("traceback", exc_info=True)
-            self.show_notification(f"打开个人中心失败：{str(e)}", "error")
+            dialog.refresh()
+        elif dialog.isMinimized():
+            dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
+
+
+class ProfileDialog(QDialog):
+    loaded = pyqtSignal(int, dict)
+
+    def __init__(self, parser, parent):
+        super().__init__(parent)
+        self.parser = parser
+        self.account = parser.cookies
+        self.generation = 0
+        self._has_detail = False
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowTitle("个人中心")
+        self.resize(scale(500), scale(405))
+        self.setStyleSheet(get_base_style())
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*[scale(22)] * 4)
+        layout.setSpacing(scale(12))
+        header = QHBoxLayout()
+        avatar = getattr(parent, "avatar_label", None)
+        pixmap = avatar.pixmap() if avatar else None
+        if pixmap and not pixmap.isNull():
+            icon = QLabel()
+            icon.setPixmap(pixmap.scaled(scale(52), scale(52), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            header.addWidget(icon)
+        self.name_label = QLabel()
+        self.name_label.setStyleSheet(scale_style("font-size: 20px; font-weight: bold;"))
+        self.name_label.setTextFormat(Qt.PlainText)
+        self.name_label.setWordWrap(True)
+        header.addWidget(self.name_label, 1)
+        layout.addLayout(header)
+        form = QFormLayout()
+        form.setVerticalSpacing(scale(9))
+        self.fields = {}
+        for key, title in (("mid", "UID"), ("level", "等级"), ("vip", "会员类型"),
+                           ("sign", "签名"), ("sex", "性别"), ("coins", "硬币"),
+                           ("senior", "硬核会员"), ("joined", "注册时间"), ("birthday", "生日")):
+            label = QLabel()
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            form.addRow(title, label)
+            self.fields[key] = label
+        layout.addLayout(form)
+        layout.addStretch()
+        footer = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        footer.addWidget(self.status, 1)
+        self.retry = QPushButton("刷新")
+        self.retry.clicked.connect(self.refresh)
+        footer.addWidget(self.retry)
+        layout.addLayout(footer)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._timeout)
+        self.loaded.connect(self._finish, Qt.QueuedConnection)
+        self._render(parser.user_info or {})
+
+    def _render(self, info):
+        self.name_label.setText(str(info.get("name") or info.get("uname") or "个人中心"))
+        values = dict(info)
+        vip = info.get("vip") or {}
+        member = vip.get("status", info.get("is_vip"))
+        kind = vip.get("type", info.get("vip_type"))
+        if member is not None:
+            values["vip"] = {1: "月度大会员", 2: "年度大会员"}.get(kind, "大会员") if member else "普通用户"
+        if "is_senior_member" in info:
+            values["senior"] = "是" if info["is_senior_member"] else "否"
+        if info.get("jointime"):
+            try:
+                values["joined"] = time.strftime("%Y-%m-%d", time.localtime(int(info["jointime"])))
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+        for key, label in self.fields.items():
+            value = values.get(key)
+            label.setText("—" if value is None or value == "" else str(value))
+
+    def refresh(self):
+        if self.account is not self.parser.cookies:
+            self.close()
+            return
+        if self.timer.isActive():
+            return
+        self.generation += 1
+        generation = self.generation
+        self.status.setText("正在更新详细资料…")
+        self.retry.setEnabled(False)
+        self.timer.start(5000)
+        parser = self.parser
+
+        def fetch():
+            try:
+                detail = parser.get_user_detail()
+            except Exception:
+                logger.exception("获取个人中心资料失败")
+                detail = {}
+            try:
+                self.loaded.emit(generation, detail or {})
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=fetch, daemon=True, name="profile-detail").start()
+
+    def _timeout(self):
+        self._finish(self.generation, {})
+
+    def _finish(self, generation, detail):
+        if generation != self.generation:
+            return
+        self.generation += 1
+        self.timer.stop()
+        if self.account is not self.parser.cookies:
+            self.close()
+            return
+        self.retry.setEnabled(True)
+        if detail.get("success") and not detail.get("partial"):
+            self._render(detail)
+            self._has_detail = True
+            self.status.setText("资料已更新")
+        else:
+            if not self._has_detail:
+                self._render(self.parser.user_info or {})
+            self.status.setText("暂时无法更新详细资料，请稍后刷新。")
 
 
 class CookieTestDialog(QDialog):
@@ -40431,7 +40186,6 @@ class CookieTestDialog(QDialog):
             if 'SESSDATA' in self.parser.cookies:
                 sessdata = self.parser.cookies['SESSDATA']
                 self.result_text.append(f"   [成功] SESSDATA存在，长度: {len(sessdata)}")
-                self.result_text.append(f"   SESSDATA前20字符: {sessdata[:20]}...")
             else:
                 self.result_text.append("   [失败] SESSDATA不存在！")
                 self.result_text.append(f"   存在的cookie: {list(self.parser.cookies.keys())}")
@@ -40442,12 +40196,15 @@ class CookieTestDialog(QDialog):
             self.result_text.append("\n【步骤4】调用verify_cookie方法...")
             self.result_text.append("   正在验证，请稍候...")
             self.progress_label.setText("正在验证Cookie...")
+            self.test_btn.setEnabled(False)
             
             def _do_test():
                 try:
                     success, msg = self.parser.verify_cookie()
-                    
+                    user_info = self.parser.get_user_info() if success else {}
+
                     def _update_ui():
+                        self.test_btn.setEnabled(True)
                         try:
                             self.result_text.append(f"   verify_cookie返回: success={success}, msg={msg}")
                             
@@ -40457,7 +40214,6 @@ class CookieTestDialog(QDialog):
                                 self.cookie_info_label.setText("Cookie状态: 有效")
                                 
                                 self.result_text.append("\n【步骤5】获取用户信息...")
-                                user_info = self.parser.get_user_info()
                                 if user_info.get("success"):
                                     self.result_text.append(f"   [成功] 用户名: {user_info.get('uname', '未知')}")
                                     self.result_text.append(f"   [成功] 用户ID: {user_info.get('uid', user_info.get('mid', '未知'))}")
@@ -40479,9 +40235,10 @@ class CookieTestDialog(QDialog):
                     run_on_main_thread(_update_ui)
                 except Exception as e:
                     import traceback
-                    def _show_error():
+                    def _show_error(e=e, details=traceback.format_exc()):
+                        self.test_btn.setEnabled(True)
                         self.result_text.append(f"\n【错误】发生异常: {str(e)}")
-                        self.result_text.append(traceback.format_exc())
+                        self.result_text.append(details)
                         self.progress_label.setText(f"测试出错: {str(e)}")
                         self.cookie_info_label.setText("Cookie状态: 错误")
                     run_on_main_thread(_show_error)

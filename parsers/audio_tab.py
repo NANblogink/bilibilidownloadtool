@@ -40,18 +40,25 @@ class AudioInfoThread(QThread):
     info_ready = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
 
-    def __init__(self, parser, sid):
+    def __init__(self, parser, sid, include_extras=True):
         super().__init__()
         self.parser = parser
         self.sid = sid
+        self.include_extras = include_extras
 
     def run(self):
         try:
-            info = self.parser.get_song_info(self.sid)
+            if str(self.sid).startswith("MA") and not self.include_extras:
+                info = self.parser.find_chart_song(self.sid)
+            else:
+                info = self.parser.get_song_info(self.sid)
             if not info.get("success"):
                 self.error_occurred.emit(info.get("error", "查询失败"))
                 return
             data = info["data"]
+            if not self.include_extras:
+                self.info_ready.emit(data)
+                return
             tags_result = self.parser.get_song_tags(self.sid)
             members_result = self.parser.get_song_members(self.sid)
             collect_result = self.parser.get_collect_status(self.sid)
@@ -85,7 +92,7 @@ class AudioStreamThread(QThread):
                     mid=self.mid, platform="web"
                 )
             else:
-                result = self.parser.get_stream_url_web(self.sid)
+                result = self.parser.get_stream_url_web(self.sid, quality=self.quality)
             if not result.get("success"):
                 self.error_occurred.emit(result.get("error", "获取失败"))
                 return

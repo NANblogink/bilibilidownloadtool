@@ -71,7 +71,7 @@ class WbiSign:
         self.wbi_img_key = img_key
         self.wbi_sub_key = sub_key
         self.wbi_update_time = time.time()
-        logger.info(f"设置 WBI 密钥成功：img_key={img_key}, sub_key={sub_key}")
+        logger.debug("WBI 密钥已更新 (长度=%d/%d)", len(img_key or ""), len(sub_key or ""))
     
     def get_wbi_keys(self):
         return self.wbi_img_key, self.wbi_sub_key

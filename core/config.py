@@ -1,6 +1,7 @@
 import os
 import json
 import sys
+import tempfile
 
 import _pathsetup
 
@@ -202,6 +203,28 @@ class ConfigLoader:
         return self.config.get("other_urls", {}).get(key, "")
     def get_app_setting(self, key, default=None):
         return self.config.get("app_settings", {}).get(key, default)
+    def set_app_settings(self, changes):
+        if not changes:
+            return True
+        settings = {**self.config.get("app_settings", {}), **changes}
+        candidate = {**self.config, "app_settings": settings}
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                             dir=os.path.dirname(self.config_file)) as file:
+                temp_path = file.name
+                json.dump(candidate, file, ensure_ascii=False, indent=4)
+            os.replace(temp_path, self.config_file)
+        except (OSError, TypeError, ValueError):
+            if temp_path:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            return False
+        self.config.setdefault("app_settings", {}).update(changes)
+        return True
+
     def set_app_setting(self, key, value):
         if "app_settings" not in self.config:
             self.config["app_settings"] = {}

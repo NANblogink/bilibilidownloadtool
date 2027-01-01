@@ -580,13 +580,18 @@ class ToolManager:
 
         return source_paths
 
-    def check_tools_installed(self):
+    def check_tools_installed(self, force=False):
+        now = time.time()
+        cache = getattr(self, "_tool_check_cache", None)
+        if not force and cache is not None and (now - cache[0]) < 5.0:
+            return dict(cache[1])
         results = {
             'ffmpeg_exists': os.path.exists(self.ffmpeg_path),
             'bento4_exists': os.path.exists(self.mp4decrypt_path),
             'ffmpeg_path': self.ffmpeg_path,
             'bento4_path': self.mp4decrypt_path
         }
+        self._tool_check_cache = (now, dict(results))
         logger.info(f"工具检查结果: {results}")
         return results
 
@@ -707,7 +712,7 @@ class ToolManager:
                 results['ffmpeg_installed'] = results['ffmpeg_installed'] or cdn_results.get('ffmpeg_installed', False)
                 results['bento4_installed'] = results['bento4_installed'] or cdn_results.get('bento4_installed', False)
 
-            final_check = self.check_tools_installed()
+            final_check = self.check_tools_installed(force=True)
             if final_check['ffmpeg_exists'] and final_check['bento4_exists']:
                 results['success'] = True
                 results['message'] = '工具安装成功'

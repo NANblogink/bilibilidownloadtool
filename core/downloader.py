@@ -21,6 +21,8 @@ except ImportError:
 
 from bilibili_parser import BilibiliParser, estimate_download_size_mb
 from typing import Tuple
+from contextlib import contextmanager
+from core.infra.http_resume import HttpTransfer
 Task = Tuple[int, dict]
 
 _CDN_MIRROR_HOSTS = [
@@ -155,6 +157,17 @@ def apply_media_subfolders(save_path, video_info, config):
         return save_path
 
 
+def _resolve_quality(video_urls, selected_qn):
+    """DASH uses (quality, codec) keys, while legacy streams use a plain quality."""
+    qualities = (key[0] if isinstance(key, tuple) else key for key in video_urls)
+    available = {int(q) for q in qualities if str(q).isdigit()}
+    if not available:
+        raise ValueError("无可用的视频画质")
+    if str(selected_qn).isdigit() and int(selected_qn) in available:
+        return int(selected_qn)
+    return max(available)
+
+
 class EpisodeDownloadThread(QThread):
     progress_updated = pyqtSignal(int, int, str)
     episode_finished = pyqtSignal(int, bool, str)
@@ -205,7 +218,7 @@ class EpisodeDownloadThread(QThread):
             if not self.is_running:
                 raise Exception("下载已取消")
 
-            bvid = self.video_info.get('bvid', self.ep_info.get('bvid', ''))
+            bvid = self.ep_info.get('bvid') or self.video_info.get('bvid', '')
             video_url, audio_url, kid = self._get_media_urls_with_retry(bvid, self.ep_info)
             if not video_url:
                 raise Exception("无有效视频链接")
@@ -400,6 +413,8 @@ class EpisodeDownloadThread(QThread):
                 error_str = str(e)
                 if any(keyword in error_str for keyword in ["Remote end closed", "Read timed out", "Connection error"]):
                     retry_count += 1
+                    if retry_count > max_retry:
+                        raise
                     delay = min(retry_count, 5)
                     logger.warning(f"线程{self.ep_index}：获取链接失败，{delay}秒后重试")
                     self.progress_updated.emit(self.ep_index, 0, f"网络错误，{delay}秒后重试...")
@@ -481,19 +496,6 @@ class EpisodeDownloadThread(QThread):
                 else:
                     audio_url = self.ep_info.get('audio_url', '')
                     kid = self.ep_info.get('kid', None)
-                selected_qn = int(self.selected_qn) if str(self.selected_qn).isdigit() else self.selected_qn
-                if selected_qn not in video_urls:
-                    if str(selected_qn) in video_urls:
-                        selected_qn = str(selected_qn)
-                    else:
-                        selected_qn = max((int(k[0]) if isinstance(k, tuple) else int(k)) for k in video_urls) if video_urls else ''
-                video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else 0)
-                self.ep_info['actual_codecid'] = actual_codecid
-                _tc = task_info.get('selected_codecid', 0) if task_info else 0
-                if not _tc and task_info:
-                    _tc_map = {"h264": 7, "hevc": 12, "av1": 13}
-                    _tc = _tc_map.get(task_info.get('video_output_codec', 'h264'), 0)
-                self.ep_info['target_codecid'] = _tc
             else:
                 
                 play_info = self.parser._get_play_info(
@@ -509,23 +511,16 @@ class EpisodeDownloadThread(QThread):
                         raise Exception("访问权限不足")
                     raise Exception(error)
                 video_urls = play_info.get('video_urls', {})
-                selected_qn = int(self.selected_qn) if str(self.selected_qn).isdigit() else self.selected_qn
-                if selected_qn not in video_urls:
-                    if str(selected_qn) in video_urls:
-                        selected_qn = str(selected_qn)
-                    elif video_urls:
-                        selected_qn = list(video_urls.keys())[0]
-                    else:
-                        raise Exception("无可用的视频画质")
-                video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else 0)
                 audio_url = play_info.get('audio_url', '')
-                self.ep_info['actual_codecid'] = actual_codecid
-                _tc2 = task_info.get('selected_codecid', 0) if task_info else 0
-                if not _tc2 and task_info:
-                    _tc2_map = {"h264": 7, "hevc": 12, "av1": 13}
-                    _tc2 = _tc2_map.get(task_info.get('video_output_codec', 'h264'), 0)
-                self.ep_info['target_codecid'] = _tc2
-                kid = play_info.get('kid', None)
+                kid = play_info.get('kid')
+            if not self.video_info.get('is_bangumi'):
+                codec = self.video_info.get('video_output_codec')
+                if not codec and self.config:
+                    codec = self.config.get_app_setting('video_output_codec', 'h264')
+                selected_codec = self.video_info.get('selected_codecid', 0)
+                video_url, actual = self._find_video_url(video_urls, self.selected_qn, selected_codec, codec)
+                self.ep_info['actual_codecid'] = actual
+                self.ep_info['target_codecid'] = selected_codec or {"h264": 7, "hevc": 12, "av1": 13}.get(codec, 0)
             return video_url, audio_url, kid
         except Exception as e:
             error = str(e)
@@ -697,7 +692,7 @@ class EpisodeDownloadThread(QThread):
                     emit_status = f"__CHUNKS__{json.dumps(chunk_progresses)}__ {status}"
                 except Exception:
                     pass
-            self.progress_updated.emit(self.ep_index, self._calc_total_progress(total_p), emit_status)
+            self.progress_updated.emit(self.ep_index, int(self._calc_total_progress(total_p)), emit_status)
 
             if not self.is_running:
                 raise Exception("下载已取消")
@@ -737,6 +732,7 @@ class EpisodeDownloadThread(QThread):
             return 0
 
     def _find_video_url(self, video_urls, selected_qn, selected_codecid=0, video_output_codec=None):
+        selected_qn = _resolve_quality(video_urls, selected_qn)
         codec_name_map = {"h264": 7, "hevc": 12, "av1": 13, "vp9": 14, "auto": None}
         codec_priority = {12: 0, 13: 1, 7: 2, 14: 3}
 
@@ -986,7 +982,6 @@ class EpisodeDownloadThread(QThread):
             raise Exception(f"合并失败：{str(e)}")
 
     def _clean_temp_files(self):
-        import shutil
         failed_paths = []
         for file_path in self.temp_files:
             try:
@@ -1021,7 +1016,6 @@ class EpisodeDownloadThread(QThread):
 
     @staticmethod
     def cleanup_pending_temp_files(config=None, prefer_dir=None):
-        import shutil
         try:
             cache_dir = get_cache_dir(config, prefer_dir)
         except Exception:
@@ -1080,7 +1074,7 @@ class EpisodeDownloadThread(QThread):
 
 
 class DownloadManager(QObject):
-    global_progress_updated = pyqtSignal(int, str)
+    global_progress_updated = pyqtSignal(float, str)
     episode_progress_updated = pyqtSignal(str, int, float, str)
     episode_finished = pyqtSignal(str, int, bool, str)
     all_finished = pyqtSignal()
@@ -1097,6 +1091,8 @@ class DownloadManager(QObject):
         self.config = config
         self.max_threads = min(max_threads, 16)
         self.max_concurrent_tasks = max_concurrent_tasks
+        self._http_condition = threading.Condition()
+        self._http_in_use = 0
         self.active_tasks = {}
         self.paused_tasks = {}
         self.task_queue = []
@@ -1110,6 +1106,17 @@ class DownloadManager(QObject):
 
         self.scheduler_thread = threading.Thread(target=self._schedule_tasks, daemon=True)
         self.scheduler_thread.start()
+
+    def _fail_pending_task(self, task_id, reason, cancelled=False):
+        if not task_id or not self.task_manager:
+            return
+        try:
+            t = self.task_manager.get_task(task_id)
+            if t and t.get("status") in ("pending", "queued"):
+                self.task_manager.update_task_status(task_id, "cancelled" if cancelled else "failed", reason)
+                self.task_status_changed.emit(str(task_id))
+        except Exception:
+            pass
 
     def _emit_preflight_error(self, task_id, message):
         self._last_preflight_error = str(message or "")
@@ -1134,6 +1141,23 @@ class DownloadManager(QObject):
             self.max_threads = min(max_threads, 16)
             self.max_concurrent_tasks = min(max_threads, 16)
             logger.info(f"线程数已修改为：{self.max_threads}，最大并发任务数：{self.max_concurrent_tasks}")
+
+    @contextmanager
+    def _http_slot(self, running):
+        with self._http_condition:
+            while self._http_in_use >= max(1, self.max_threads):
+                if not running():
+                    raise Exception("下载已取消")
+                self._http_condition.wait(0.2)
+            if not running():
+                raise Exception("下载已取消")
+            self._http_in_use += 1
+        try:
+            yield
+        finally:
+            with self._http_condition:
+                self._http_in_use -= 1
+                self._http_condition.notify()
 
     def _schedule_tasks(self):
         while not self._shutting_down:
@@ -1177,6 +1201,19 @@ class DownloadManager(QObject):
                     pass
                 time.sleep(1)
 
+    @staticmethod
+    def _task_signature(params):
+        episodes = tuple((ep.get("bvid"), ep.get("cid"), ep.get("page"), ep.get("ep_index"))
+                         for ep in params.get("episodes", []))
+        return (
+            params.get("url"), params.get("qn"), episodes,
+            os.path.normcase(os.path.normpath(params.get("save_path") or ".")),
+            params.get("download_content_type", 0),
+            params.get("download_danmaku", False), params.get("download_cover", False),
+            params.get("download_subtitle", False), params.get("danmaku_format", "XML"),
+            params.get("video_format", "mp4"), params.get("audio_format", "m4a"),
+        )
+
     def _execute_task(self, download_params):
 
         video_info = download_params.get('video_info', {})
@@ -1187,7 +1224,9 @@ class DownloadManager(QObject):
         resume_download = download_params.get('resume_download', False)
         
 
+        task_id_early = str(download_params.get('task_id') or '')
         if not episodes:
+            self._fail_pending_task(task_id_early, "无选中集数")
             try:
                 self.global_progress_updated.emit(0, "无选中集数")
             except RuntimeError:
@@ -1195,13 +1234,15 @@ class DownloadManager(QObject):
                 logger.warning("DownloadManager对象已被删除，无法发送信号")
             return
         if not save_path:
+            self._fail_pending_task(task_id_early, "保存路径未指定")
             try:
                 self.global_progress_updated.emit(0, "保存路径未指定")
             except RuntimeError:
 
                 logger.warning("DownloadManager对象已被删除，无法发送信号")
             return
-        if not selected_qn:
+        if not selected_qn and download_params.get("download_content_type", 0) in (0, 2):
+            self._fail_pending_task(task_id_early, "未选择清晰度")
             try:
                 self.global_progress_updated.emit(0, "未选择清晰度")
             except RuntimeError:
@@ -1211,65 +1252,19 @@ class DownloadManager(QObject):
         
 
 
+        signature = self._task_signature(download_params)
         self._mutex.lock()
-        task_exists = False
-        for existing_task_id, existing_task in self.active_tasks.items():
-
-            if existing_task.get('url') == url and existing_task.get('qn') == selected_qn:
-
-                existing_episodes = existing_task.get('episodes', [])
-                if len(existing_episodes) == len(episodes):
-
-                    all_episodes_match = True
-                    for i, ep in enumerate(episodes):
-                        if i < len(existing_episodes):
-                            existing_ep = existing_episodes[i]
-
-                            if (ep.get('ep_index') != existing_ep.get('ep_index') or 
-                                ep.get('page') != existing_ep.get('page')):
-                                all_episodes_match = False
-                                break
-                        else:
-                            all_episodes_match = False
-                            break
-                    if all_episodes_match:
-                        task_exists = True
-                        break
-        self._mutex.unlock()
-        
-        if task_exists:
-            logger.info(f"相同的下载任务已存在")
+        try:
+            duplicate = any(self._task_signature(t) == signature for t in self.active_tasks.values())
+        finally:
+            self._mutex.unlock()
+        if duplicate:
+            self._fail_pending_task(str(download_params.get('task_id') or ''), "相同任务已在下载中", cancelled=True)
+            self.same_task_exists.emit(download_params)
             return
-        
 
-        if self.task_manager:
-            all_tasks = self.task_manager.get_all_tasks()
-            for existing_task in all_tasks:
-                
-                if (existing_task.get('url') == url and 
-                    existing_task.get('qn') == selected_qn and 
-                    existing_task.get('status') in ['downloading', 'pending'] and
-                    existing_task.get('status') != 'cancelled'):
-    
-                    existing_episodes = existing_task.get('episodes', [])
-                    if len(existing_episodes) == len(episodes):
-                        all_episodes_match = True
-                        for i, ep in enumerate(episodes):
-                            if i < len(existing_episodes):
-                                existing_ep = existing_episodes[i]
-                                if (ep.get('ep_index') != existing_ep.get('ep_index') or 
-                                    ep.get('page') != existing_ep.get('page')):
-                                    all_episodes_match = False
-                                    break
-                            else:
-                                all_episodes_match = False
-                                break
-                        if all_episodes_match:
-                            logger.info(f"相同的下载任务已在任务列表中")
-                            return
-        
-
-        task_id = download_params.get('task_id', str(int(time.time() * 1000)))
+        task_id = str(download_params.get('task_id') or str(int(time.time() * 1000)))
+        download_params['task_id'] = task_id
         logger.info(f"开始下载任务：{task_id}")
 
 
@@ -1296,7 +1291,7 @@ class DownloadManager(QObject):
             "status": "downloading",
             "video_info": video_info,
             "qn": selected_qn,
-            "episodes": episodes,
+            "episodes": [dict(ep) for ep in episodes],
             "total_episodes": len(episodes),
             "completed_episodes": 0,
             "failed_episodes": 0,
@@ -1305,6 +1300,7 @@ class DownloadManager(QObject):
             "task_start_time": time.time(),
             "downloaded_episodes": [],
             "parser": task_parser,
+            "transfers": {},
             "download_content_type": download_content_type,
             "download_video": download_video,
             "download_audio": download_audio,
@@ -1335,14 +1331,18 @@ class DownloadManager(QObject):
                 "status": "downloading",
                 "video_info": video_info,
                 "qn": selected_qn,
-                "episodes": episodes,
+                "episodes": task_info["episodes"],
                 "download_video": download_video,
+                "download_content_type": download_content_type,
+                "download_cover": download_cover,
+                "download_subtitle": download_subtitle,
                 "download_danmaku": download_danmaku,
                 "danmaku_format": danmaku_format,
                 "video_format": video_format,
-            "audio_format": audio_format,
-            "audio_quality": download_params.get('audio_quality', 0),
-            "video_process_mode": download_params.get('video_process_mode', self.config.get_app_setting("video_process_mode", "copy") if self.config else "copy"),
+                "audio_format": audio_format,
+                "audio_quality": task_info["audio_quality"],
+                "video_process_mode": task_info["video_process_mode"],
+                "video_output_codec": task_info["video_output_codec"],
                 "bvid": video_info.get("bvid", ""),
                 "aid": video_info.get("aid", ""),
                 "up_name": video_info.get("owner", {}).get("name", ""),
@@ -1385,17 +1385,20 @@ class DownloadManager(QObject):
             
             
             task_info['futures'] = []
-            for idx, ep in enumerate(episodes):
-                
+            for idx, ep in enumerate(task_info['episodes']):
                 future = task_info['executor'].submit(self._download_episode, task_id, idx, ep)
+                future.episode_index = idx
                 task_info['futures'].append(future)
                 logger.info(f"任务{task_id}：提交第{idx+1}集到线程池")
             
             
-            self._monitor_tasks(task_id)
+            self._monitor_tasks(task_id, task_info['executor'])
         except Exception as e:
             logger.error(f"线程池创建失败：{str(e)}")
             self._emit_preflight_error(task_id, f"线程池创建失败：{str(e)}")
+            if self.task_manager:
+                self.task_manager.update_task_status(task_id, "failed", f"启动失败：{str(e)}")
+                self.task_status_changed.emit(str(task_id))
             self._cleanup_task(task_id)
             return
 
@@ -1508,72 +1511,14 @@ class DownloadManager(QObject):
         download_params['save_path'] = save_path
         download_params['save_path_base'] = base_save_path
 
-        same_task_exists = False
-        current_url = download_params.get('url')
-        current_qn = download_params.get('qn')
-        current_episodes = download_params.get('episodes', [])
-        current_save = download_params.get('save_path', '')
+        signature = self._task_signature(download_params)
+        self._mutex.lock()
+        try:
+            same_task_exists = any(self._task_signature(t) == signature
+                                   for t in [*self.active_tasks.values(), *self.task_queue])
+        finally:
+            self._mutex.unlock()
 
-        current_ep_indices = set()
-        for ep in current_episodes:
-            ep_idx = ep.get('ep_index', ep.get('page'))
-            if ep_idx is not None:
-                current_ep_indices.add(ep_idx)
-
-        _dedup_sig = (str(current_url), str(current_qn), len(current_episodes),
-                      os.path.normcase(os.path.normpath(current_save)) if current_save else '')
-        _now = time.time()
-        if not hasattr(self, '_recent_submit'):
-            self._recent_submit = {}
-        _last_ts = self._recent_submit.get(_dedup_sig, 0)
-        if _now - _last_ts < 5.0:
-            logger.warning(
-                "重复提交已被拦截：url=%s qn=%s 集数=%s 目录=%s（距上次 %.2fs）",
-                current_url, current_qn, len(current_episodes),
-                os.path.basename(current_save) if current_save else '', _now - _last_ts,
-            )
-            return
-        self._recent_submit[_dedup_sig] = _now
-        if len(self._recent_submit) > 200:
-            self._recent_submit = {k: v for k, v in self._recent_submit.items() if _now - v < 60}
-
-        logger.debug(
-            "去重检查：url=%s qn=%s 集数=%s 集号样例=%s active=%s queue=%s",
-            current_url, current_qn, len(current_episodes),
-            sorted(map(str, current_ep_indices))[:6], len(self.active_tasks), len(self.task_queue),
-        )
-
-        for existing_task_id, existing_task in list(self.active_tasks.items()):
-            if (existing_task.get('url') == current_url and 
-                existing_task.get('qn') == current_qn):
-                
-                existing_episodes = existing_task.get('episodes', [])
-                existing_ep_indices = set()
-                for ep in existing_episodes:
-                    ep_idx = ep.get('ep_index', ep.get('page'))
-                    if ep_idx is not None:
-                        existing_ep_indices.add(ep_idx)
-                
-                if current_ep_indices == existing_ep_indices:
-                    same_task_exists = True
-                    break
-        
-        if not same_task_exists:
-            for queued_task in self.task_queue:
-                if (queued_task.get('url') == current_url and 
-                    queued_task.get('qn') == current_qn):
-                    
-                    existing_episodes = queued_task.get('episodes', [])
-                    existing_ep_indices = set()
-                    for ep in existing_episodes:
-                        ep_idx = ep.get('ep_index', ep.get('page'))
-                        if ep_idx is not None:
-                            existing_ep_indices.add(ep_idx)
-                    
-                    if current_ep_indices == existing_ep_indices:
-                        same_task_exists = True
-                        break
-        
         if same_task_exists:
             logger.info(f"相同的下载任务已存在（URL+清晰度+集数），发出same_task_exists信号")
             self.same_task_exists.emit(download_params)
@@ -1587,6 +1532,8 @@ class DownloadManager(QObject):
         download_params['video_format'] = video_format
         download_params['audio_format'] = audio_format
 
+        task_id = str(task_id)
+        download_params['task_id'] = task_id
         self._mutex.lock()
         self.task_queue.append(download_params)
         logger.info(f"任务{task_id}：已添加到队列，当前队列长度：{len(self.task_queue)}")
@@ -1595,7 +1542,38 @@ class DownloadManager(QObject):
         logger.info(f"任务{task_id}：已唤醒调度线程")
         self._mutex.unlock()
 
+        if self.task_manager:
+            try:
+                self.task_manager.add_task({
+                    "id": task_id,
+                    "url": download_params.get('url', ''),
+                    "title": video_info.get('title', '未知视频'),
+                    "save_path": save_path,
+                    "progress": 0,
+                    "status": "pending",
+                    "video_info": video_info,
+                    "qn": selected_qn,
+                    "episodes": [dict(ep) for ep in episodes],
+                    "download_video": download_video,
+                    "download_content_type": download_params.get('download_content_type', 0),
+                    "download_cover": download_params.get('download_cover', False),
+                    "download_subtitle": download_params.get('download_subtitle', False),
+                    "download_danmaku": download_danmaku,
+                    "danmaku_format": danmaku_format,
+                    "video_format": video_format,
+                    "audio_format": audio_format,
+                    "audio_quality": download_params.get('audio_quality', self.config.get_app_setting("audio_quality", 30280) if self.config else 30280),
+                    "video_process_mode": download_params.get('video_process_mode', self.config.get_app_setting("video_process_mode", "copy") if self.config else "copy"),
+                    "video_output_codec": download_params.get('video_output_codec', self.config.get_app_setting("video_output_codec", "h264") if self.config else "h264"),
+                    "task_type": "video",
+                    "progress_text": "排队等待中",
+                })
+                self.task_status_changed.emit(task_id)
+            except Exception as e:
+                logger.warning(f"任务{task_id}：登记排队任务到任务管理失败：{e}")
+
     def _find_video_url(self, video_urls, selected_qn, selected_codecid=0, video_output_codec=None):
+        selected_qn = _resolve_quality(video_urls, selected_qn)
         codec_name_to_id = {"h264": 7, "hevc": 12, "av1": 13, "vp9": 14}
         target_codecid = None
         if selected_codecid and selected_codecid > 0:
@@ -1621,7 +1599,7 @@ class DownloadManager(QObject):
                 else:
                     logger.warning(f"[编码选择] 设置的编码({video_output_codec}, codecid={preferred_codecid})不可用，将回退")
 
-        for codecid in [7, 12, 13]:
+        for codecid in [7, 12, 13, 14]:
             url = video_urls.get((int(selected_qn), codecid))
             if url:
                 codec_name = {7: "H.264(AVC)", 12: "H.265(HEVC)", 13: "AV1"}.get(codecid, str(codecid))
@@ -1749,6 +1727,7 @@ class DownloadManager(QObject):
             return False, "未选择下载内容"
         
         temp_files = []
+        attachments = []
         try:
             ep_title = f"第{ep_index+1}集_未知标题"
             try:
@@ -1878,7 +1857,8 @@ class DownloadManager(QObject):
             except Exception as e:
                 raise Exception(f"保存路径异常：{str(e)}")
 
-            self.episode_progress_updated.emit(task_id, ep_index, 0, "准备下载...")
+            deferred_merge = False
+            self._report_episode_progress(task_id, ep_index, 0, "准备下载...")
 
             self._mutex.lock()
             task_info = self.active_tasks.get(task_id)
@@ -1943,7 +1923,7 @@ class DownloadManager(QObject):
             download_audio = task_info.get('download_audio', True)
 
             if download_video or download_audio:
-                self.episode_progress_updated.emit(task_id, ep_index, 5, "获取下载链接...")
+                self._report_episode_progress(task_id, ep_index, 5, "获取下载链接...")
 
                 bvid = ep_info.get('bvid', task_info['video_info'].get('bvid', ''))
                 try:
@@ -1957,7 +1937,7 @@ class DownloadManager(QObject):
                         if download_content_type == 1:
                             raise Exception("无有效音频链接")
 
-                    self.episode_progress_updated.emit(task_id, ep_index, 10, "链接获取成功，开始下载...")
+                    self._report_episode_progress(task_id, ep_index, 10, "链接获取成功，开始下载...")
                 except Exception as e:
                     logger.error(f"任务{task_id}：获取播放链接失败：{str(e)}")
                     return False, f"获取播放链接失败：{str(e)}"
@@ -1978,7 +1958,7 @@ class DownloadManager(QObject):
                     output_path = os.path.join(task_info['save_path'],
                                                f"{_audio_name or clean_title}.{audio_format}")
                     output_path = get_unique_filename(output_path)
-                    self.episode_progress_updated.emit(task_id, ep_index, 99, "正在封装音频...")
+                    self._report_episode_progress(task_id, ep_index, 99, "正在封装音频...")
                     _packed, _pack_err = False, ""
                     _audio_parser = task_info.get('parser')
                     if _audio_parser is not None:
@@ -2000,7 +1980,7 @@ class DownloadManager(QObject):
                         temp_files.remove(audio_path)
                     except ValueError:
                         pass
-                    self.episode_progress_updated.emit(task_id, ep_index, 100, "音频下载完成")
+                    self._report_episode_progress(task_id, ep_index, 99, "音频下载完成")
                     logger.info(f"任务{task_id}：第{ep_index+1}集音频下载完成：{output_path}")
 
                 elif download_content_type == 2:
@@ -2012,7 +1992,7 @@ class DownloadManager(QObject):
                     output_path = os.path.join(task_info['save_path'],
                                                f"{_video_name or clean_title}.{video_format}")
                     output_path = get_unique_filename(output_path)
-                    self.episode_progress_updated.emit(task_id, ep_index, 99, "正在重新封装视频...")
+                    self._report_episode_progress(task_id, ep_index, 99, "正在重新封装视频...")
                     _packed_v, _pack_err_v = False, ""
                     _video_parser = task_info.get('parser')
                     if _video_parser is not None:
@@ -2034,44 +2014,50 @@ class DownloadManager(QObject):
                         temp_files.remove(video_path)
                     except ValueError:
                         pass
-                    self.episode_progress_updated.emit(task_id, ep_index, 100, "视频下载完成（无声）")
+                    self._report_episode_progress(task_id, ep_index, 99, "视频下载完成（无声）")
                     logger.info(f"任务{task_id}：第{ep_index+1}集视频下载完成（无声）：{output_path}")
 
                 else:
                     has_audio = bool(audio_url)
 
                     if has_audio:
-                        self._dm_video_progress = 0
-                        self._dm_audio_progress = 0
-                        self._dm_progress_lock = threading.Lock()
+                        self._mutex.lock()
+                        task_info.setdefault('dual_streams', set()).add(ep_index)
+                        self._mutex.unlock()
+                        sibling_abort = threading.Event()
 
-                        try:
-                            _mt = int(self.config.get_app_setting('max_threads', 4)) if self.config else 4
-                        except Exception:
-                            _mt = 4
-                        if _mt >= 3:
-                            video_path = self._download_media_with_retry(task_id, video_url, "video", bvid, ep_index, kid, ep_info)
-                            if not video_path:
-                                pass
-                            else:
-                                audio_path = self._download_media_with_retry(task_id, audio_url, "audio", bvid, ep_index, kid, ep_info)
-                        else:
-                            def _dl_v():
-                                nonlocal video_path
-                                video_path = self._download_media_with_retry(task_id, video_url, "video", bvid, ep_index, kid, ep_info)
+                        def _stream_running():
+                            return not sibling_abort.is_set()
 
-                            def _dl_a():
-                                nonlocal audio_path
-                                audio_path = self._download_media_with_retry(task_id, audio_url, "audio", bvid, ep_index, kid, ep_info)
+                        def _dl_v():
+                            nonlocal video_path
+                            try:
+                                video_path = self._download_media_with_retry(
+                                    task_id, video_url, "video", bvid, ep_index, kid, ep_info,
+                                    extra_running=_stream_running)
+                            except Exception:
+                                sibling_abort.set()
+                                raise
 
-                            with ThreadPoolExecutor(max_workers=2) as executor:
-                                v_future = executor.submit(_dl_v)
-                                a_future = executor.submit(_dl_a)
-                                for f in as_completed([v_future, a_future]):
-                                    try:
-                                        f.result()
-                                    except Exception:
-                                        raise
+                        def _dl_a():
+                            nonlocal audio_path
+                            try:
+                                audio_path = self._download_media_with_retry(
+                                    task_id, audio_url, "audio", bvid, ep_index, kid, ep_info,
+                                    extra_running=_stream_running)
+                            except Exception:
+                                sibling_abort.set()
+                                raise
+
+                        with ThreadPoolExecutor(max_workers=2) as executor:
+                            v_future = executor.submit(_dl_v)
+                            a_future = executor.submit(_dl_a)
+                            for f in as_completed([v_future, a_future]):
+                                try:
+                                    f.result()
+                                except Exception:
+                                    sibling_abort.set()
+                                    raise
                     else:
                         video_path = self._download_media_with_retry(task_id, video_url, "video", bvid, ep_index, kid, ep_info)
 
@@ -2124,9 +2110,8 @@ class DownloadManager(QObject):
                             'actual_codecid': ep_info_copy.get('actual_codecid', 0),
                         })
                         self._mutex.unlock()
-                        self.episode_progress_updated.emit(task_id, ep_index, 100, "下载完成（等待合并）")
-                        self.merge_started.emit(task_id, ep_index)
-                        self.merge_finished.emit(task_id, ep_index)
+                        deferred_merge = True
+                        self._report_episode_progress(task_id, ep_index, 90, "下载完成（等待合并）")
                         logger.info(f"任务{task_id}：第{ep_index+1}集视频下载完成（待合并）")
                     else:
                         _vpm = task_info.get('video_process_mode', 'copy')
@@ -2134,7 +2119,7 @@ class DownloadManager(QObject):
                             merge_status = "正在重编码合并..."
                         else:
                             merge_status = "合并音视频..."
-                        self.episode_progress_updated.emit(task_id, ep_index, 90, merge_status)
+                        self._report_episode_progress(task_id, ep_index, 90, merge_status)
                         self.merge_started.emit(task_id, ep_index)
 
                         try:
@@ -2145,11 +2130,12 @@ class DownloadManager(QObject):
                                 _aq = task_info.get('audio_quality', 30280)
                                 _aq_names = {0: "自动", 30251: "Hi-Res无损", 30250: "杜比全景声", 100010: "320K高音质", 30280: "192K高音质", 100009: "192K标准音质", 30232: "132K标准音质", 100008: "128K标准音质", 30216: "64K低音质"}
                                 logger.info(f"任务{task_id}：合并参数 target_codecid={_t_cc}, actual_codecid={_a_cc}, audio_quality={_aq_names.get(_aq, _aq)}")
-                                merge_result, merge_error = task_info['parser'].merge_media(video_path, audio_path, output_path, kid, target_codecid=_t_cc, actual_codecid=_a_cc, audio_quality=_aq, video_process_mode=task_info.get('video_process_mode', 'copy'))
+                                merge_result, merge_error = task_info['parser'].merge_media(video_path, audio_path, output_path, kid, target_codecid=_t_cc, actual_codecid=_a_cc, audio_quality=_aq, video_process_mode=task_info.get('video_process_mode', 'copy'),
+                                    progress_callback=lambda p: self._merge_progress(task_id, ep_index, p))
                                 if not merge_result:
                                     raise Exception(f"合并失败：{merge_error}" if merge_error else "合并失败")
                             else:
-                                self.episode_progress_updated.emit(
+                                self._report_episode_progress(
                                     task_id, ep_index, 92, "正在重新封装视频...")
                                 _pack_ok, _pack_err = False, ""
                                 try:
@@ -2177,7 +2163,7 @@ class DownloadManager(QObject):
                                 elif not saved:
                                     raise Exception("合并后文件不存在且备用保存失败")
 
-                            self.episode_progress_updated.emit(task_id, ep_index, 100, "合并完成")
+                            self._report_episode_progress(task_id, ep_index, 99, "合并完成")
                             self.merge_finished.emit(task_id, ep_index)
                             logger.info(f"任务{task_id}：第{ep_index+1}集视频下载完成")
 
@@ -2225,6 +2211,8 @@ class DownloadManager(QObject):
                                         danmaku_path, danmaku_saved = verify_and_ensure_save(danmaku_path, content=danmaku_content)
                                         if not danmaku_saved:
                                             logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕保存验证失败")
+                                    if os.path.isfile(danmaku_path) and os.path.getsize(danmaku_path):
+                                        attachments.append("弹幕")
                                     logger.info(f"任务{task_id}：第{ep_index+1}集弹幕下载完成，保存为{danmaku_format}格式")
                                 else:
                                     logger.warning(f"任务{task_id}：第{ep_index+1}集弹幕格式转换失败")
@@ -2236,7 +2224,9 @@ class DownloadManager(QObject):
                         logger.warning(f"任务{task_id}：第{ep_index+1}集无cid，无法下载弹幕")
                 except Exception as e:
                     logger.error(f"任务{task_id}：第{ep_index+1}集下载弹幕失败：{str(e)}")
-                self.episode_progress_updated.emit(task_id, danmaku_idx, 100, "弹幕下载完成")
+                saved = "弹幕" in attachments
+                self.episode_progress_updated.emit(task_id, danmaku_idx, 100 if saved else 0,
+                                                   "弹幕下载完成" if saved else "未获取到弹幕")
 
             if download_cover:
                 try:
@@ -2257,18 +2247,23 @@ class DownloadManager(QObject):
                             'Referer': 'https://www.bilibili.com/'
                         })
                         resp.raise_for_status()
+                        if not resp.content:
+                            raise ValueError("封面内容为空")
                         cover_ext = cover_url.rsplit('.', 1)[-1].split('?')[0] if '.' in cover_url else 'png'
                         if cover_ext not in ('png', 'jpg', 'jpeg', 'bmp', 'webp'):
                             cover_ext = 'png'
                         cover_path = os.path.join(task_info['save_path'], f"{clean_title}_cover.{cover_ext}")
                         with open(cover_path, 'wb') as f:
                             f.write(resp.content)
+                        attachments.append("封面")
                         logger.info(f"任务{task_id}：第{ep_index+1}集封面下载完成")
                     else:
                         logger.warning(f"任务{task_id}：第{ep_index+1}集无封面URL")
                 except Exception as e:
                     logger.warning(f"任务{task_id}：第{ep_index+1}集下载封面失败：{str(e)}")
-                self.episode_progress_updated.emit(task_id, cover_idx, 100, "封面下载完成")
+                saved = "封面" in attachments
+                self.episode_progress_updated.emit(task_id, cover_idx, 100 if saved else 0,
+                                                   "封面下载完成" if saved else "未获取到封面")
 
             if download_subtitle:
                 try:
@@ -2311,10 +2306,13 @@ class DownloadManager(QObject):
                                     sub_resp2.raise_for_status()
                                     sub_content = sub_resp2.json()
                                     srt_content = self._convert_subtitle_to_srt(sub_content)
+                                    if not srt_content.strip():
+                                        raise ValueError("字幕内容为空")
                                     safe_lang = "".join(c for c in sub_lang_name if c.isalnum() or c in "_ -") or sub_lang
                                     sub_path = os.path.join(task_info['save_path'], f"{clean_title}_{safe_lang}.srt")
                                     with open(sub_path, 'w', encoding='utf-8') as f:
                                         f.write(srt_content)
+                                    attachments.append("字幕")
                                     logger.info(f"任务{task_id}：第{ep_index+1}集字幕({sub_lang_name})下载完成")
                         else:
                             logger.warning(f"任务{task_id}：第{ep_index+1}集无字幕数据")
@@ -2322,11 +2320,13 @@ class DownloadManager(QObject):
                         logger.warning(f"任务{task_id}：第{ep_index+1}集无cid，无法下载字幕")
                 except Exception as e:
                     logger.warning(f"任务{task_id}：第{ep_index+1}集下载字幕失败：{str(e)}")
-                self.episode_progress_updated.emit(task_id, subtitle_idx, 100, "字幕下载完成")
+                saved = "字幕" in attachments
+                self.episode_progress_updated.emit(task_id, subtitle_idx, 100 if saved else 0,
+                                                   "字幕下载完成" if saved else "未获取到字幕")
             
             self._mutex.lock()
             task_info = self.active_tasks.get(task_id)
-            if task_info:
+            if task_info and not deferred_merge and (has_media or attachments):
                 downloaded_episodes = task_info.get("downloaded_episodes", [])
                 if ep_info not in downloaded_episodes:
                     try:
@@ -2335,6 +2335,7 @@ class DownloadManager(QObject):
                             ep_info['file_size'] = os.path.getsize(output_path)
                     except Exception:
                         pass
+                    task_info['episodes'][ep_index] = ep_info
                     downloaded_episodes.append(ep_info)
                     task_info["downloaded_episodes"] = downloaded_episodes
             self._mutex.unlock()
@@ -2352,18 +2353,14 @@ class DownloadManager(QObject):
                     completed_items.append(f"画面：{os.path.basename(output_path)}")
                 else:
                     completed_items.append(f"音频：{os.path.basename(output_path)}")
-            if download_danmaku:
-                completed_items.append("弹幕")
-            if download_cover:
-                completed_items.append("封面")
-            if download_subtitle:
-                completed_items.append("字幕")
-            
+            completed_items.extend(attachments)
+            if deferred_merge:
+                return True, "等待合并"
             if completed_items:
                 completed_msg = "完成：" + "、".join(completed_items)
                 return True, f"{completed_msg}（耗时：{duration_str}）"
             else:
-                return False, "未完成任何下载"
+                return False, "未获取到所选内容"
 
         except Exception as e:
             if str(e) == "TASK_PAUSED":
@@ -2384,7 +2381,6 @@ class DownloadManager(QObject):
             return False, f"{err_msg}（耗时：{duration_str}）"
 
     def _clean_temp_files(self, temp_files):
-        import shutil
         failed_paths = []
         for file_path in temp_files:
             try:
@@ -2449,6 +2445,8 @@ class DownloadManager(QObject):
                 episode_num = ep_info.get('ep_index', ep_info.get('page', 1))
                 if any(keyword in error_str for keyword in ["Remote end closed", "Read timed out", "Connection error"]):
                     retry_count += 1
+                    if retry_count > max_retry:
+                        raise
                     delay = min(retry_count, 5)
                     logger.warning(f"第{episode_num}集获取链接失败，{delay}秒后重试")
                     time.sleep(delay)
@@ -2490,10 +2488,8 @@ class DownloadManager(QObject):
             parser = task_info['parser']
             
             if video_info.get('is_bangumi'):
-                if 'video_urls' in ep_info:
+                if ep_info.get('video_urls'):
                     video_urls = ep_info.get('video_urls', {})
-                    if selected_qn not in video_urls:
-                        selected_qn = max((int(k[0]) if isinstance(k, tuple) else int(k)) for k in video_urls) if video_urls else ''
                     video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else None)
                     logger.info(f"[编码诊断] _find_video_url返回: actual_codecid={actual_codecid}, video_urls可用编码={[(k,v[:30]+'...') for k,v in video_urls.items() if isinstance(k,tuple)]}")
                     audio_url = ep_info.get('audio_url', '')
@@ -2515,8 +2511,6 @@ class DownloadManager(QObject):
                             raise Exception("访问权限不足")
                         raise Exception(error)
                     video_urls = play_info['video_urls']
-                    if selected_qn not in video_urls:
-                        selected_qn = max((int(k[0]) if isinstance(k, tuple) else int(k)) for k in video_urls) if video_urls else ''
                     video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else None)
                     audio_url = play_info.get('audio_url', '')
                     kid = play_info.get('kid', None)
@@ -2556,8 +2550,6 @@ class DownloadManager(QObject):
                 else:
                     audio_url = ep_info.get('audio_url', '')
                     kid = ep_info.get('kid', None)
-                if selected_qn not in video_urls:
-                    selected_qn = max((int(k[0]) if isinstance(k, tuple) else int(k)) for k in video_urls) if video_urls else ''
                 video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else None)
                 ep_info['actual_codecid'] = actual_codecid
             else:
@@ -2567,19 +2559,11 @@ class DownloadManager(QObject):
                     cid = ep_info.get('cid', '')
                     if not cid:
 
-                        ep_detail = parser.get_single_episode_info(
-                            media_type=video_info.get('type', ''),
-                            media_id=bvid,
-                            page=ep_info.get('page', 1),
-                            is_tv_mode=video_info.get('is_tv_mode', False)
-                        )
-                        if not ep_detail.get('success'):
-                            error = ep_detail.get('error', '单集API失败')
-                            if "访问权限不足" in error:
-                                raise Exception("访问权限不足")
-                            raise Exception(error)
-                        cid = ep_detail.get('cid', '')
-                    
+                        # A collection index is not a page number inside the member video.
+                        page = ep_info.get("sub_page") or (1 if ep_info.get("bvid") else ep_info.get("page", 1))
+                        cid = parser._get_cid("video", bvid, page)
+                        ep_info["cid"] = cid
+
                     audio_quality = task_info.get('audio_quality', 30280)
                     play_info = parser._get_play_info(
                         media_type=video_info.get('type', ''),
@@ -2618,8 +2602,6 @@ class DownloadManager(QObject):
                         audio_url = ep_info.get('audio_url', '')
                     kid = ep_info.get('kid', None)
 
-                if selected_qn not in video_urls:
-                    selected_qn = max((int(k[0]) if isinstance(k, tuple) else int(k)) for k in video_urls) if video_urls else ''
                 video_url, actual_codecid = self._find_video_url(video_urls, selected_qn, task_info.get('selected_codecid', 0) if task_info else 0, task_info.get('video_output_codec', None) if task_info else None)
                 ep_info['actual_codecid'] = actual_codecid
             return video_url, audio_url, kid
@@ -2629,7 +2611,7 @@ class DownloadManager(QObject):
                 raise Exception("访问权限不足")
             raise Exception(f"链接获取失败：{error}")
 
-    def _download_media_with_retry(self, task_id, url, media_type, bvid, ep_index, kid=None, ep_info=None):
+    def _download_media_with_retry(self, task_id, url, media_type, bvid, ep_index, kid=None, ep_info=None, extra_running=None):
         self._mutex.lock()
         task_info = self.active_tasks.get(task_id)
         if not task_info:
@@ -2641,17 +2623,22 @@ class DownloadManager(QObject):
         if task_info['is_cancelled']:
             self._mutex.unlock()
             return None
+        executor = task_info.get('executor')
         self._mutex.unlock()
 
         retry_count = 0
         max_retry = self.config.get_app_setting("max_retry", 3) if self.config else 3
         while True:
+            if extra_running is not None and not extra_running():
+                raise Exception(f"{media_type}流下载中止（另一流失败）")
             try:
                 logger.info(f"任务{task_id}：开始下载{media_type}流")
-                return self._download_media(task_id, url, media_type, bvid, ep_index, kid)
+                return self._download_media(task_id, url, media_type, bvid, ep_index, kid, executor, extra_running)
             except Exception as e:
                 if str(e) == "TASK_PAUSED":
                     raise
+                if extra_running is not None and not extra_running():
+                    raise Exception(f"{media_type}流下载中止（另一流失败）") from e
                 self._mutex.lock()
                 task_info = self.active_tasks.get(task_id)
                 if not task_info:
@@ -2685,7 +2672,7 @@ class DownloadManager(QObject):
                                 _ep = _eps[ep_index]
                         _bvid = bvid or (_vid or {}).get('bvid', '')
                         _new_v, _new_a, _new_kid = self._get_media_urls_with_retry(
-                            _bvid, dict(_ep or {}))
+                            _bvid, dict(_ep or {}, task_id=task_id, video_urls={}, audio_url=''))
                         _new = _new_a if media_type == 'audio' else _new_v
                         if _new and _new != url:
                             url = _new
@@ -2731,7 +2718,7 @@ class DownloadManager(QObject):
                                     _ep = _eps[ep_index]
                             _bvid = bvid or (_vid or {}).get('bvid', '')
                             _new_v, _new_a, _new_kid = self._get_media_urls_with_retry(
-                                _bvid, dict(_ep or {}))
+                                _bvid, dict(_ep or {}, task_id=task_id, video_urls={}, audio_url=''))
                             _new = _new_a if media_type == 'audio' else _new_v
                             if _new:
                                 url = _new
@@ -2752,7 +2739,7 @@ class DownloadManager(QObject):
                     else:
                         raise Exception(f"{media_type}下载失败：{str(e)}")
 
-    def _download_media(self, task_id, url, media_type, bvid, ep_index, kid=None):
+    def _download_media(self, task_id, url, media_type, bvid, ep_index, kid, executor, extra_running=None):
         if not url:
             logger.error(f"任务{task_id}：{media_type}流下载失败，URL为空")
             return None
@@ -2770,108 +2757,50 @@ class DownloadManager(QObject):
         if task_info['is_cancelled']:
             self._mutex.unlock()
             return None
+        if task_info.get('executor') is not executor:
+            self._mutex.unlock()
+            raise Exception("TASK_PAUSED")
+        transfers = task_info.setdefault('transfers', {})
+        key = (ep_index, media_type)
+        if key not in transfers:
+            transfers[key] = HttpTransfer(self._http_slot)
+        stream = transfers[key]
+        parser = task_info['parser']
         self._mutex.unlock()
-
 
         if not task_info.get('save_path'):
             logger.error(f"任务{task_id}：保存路径未设置")
             return None
 
-        start_time = time.time()
-        last_time = start_time
+        last_time = time.monotonic()
         last_size = 0
-        last_progress = -1
 
         def progress_cb(p, downloaded_size=0, chunk_progresses=None):
-                nonlocal start_time, last_time, last_size, last_progress
-                
-                current_time = time.time()
-                time_diff = current_time - last_time
-                size_diff = downloaded_size - last_size
-                
-                speed = 0
-                if time_diff > 0:
-                    speed = size_diff / time_diff
-                
-                speed_str = ""
-                if speed > 1024 * 1024:
-                    speed_str = f"{speed / (1024 * 1024):.2f} MB/s"
-                elif speed > 1024:
-                    speed_str = f"{speed / 1024:.2f} KB/s"
-                elif speed > 0:
-                    speed_str = f"{speed:.2f} B/s"
-                
-                eta_str = ""
-                if speed > 0 and p > 0 and p < 100:
-                    elapsed = current_time - start_time
-                    if elapsed > 0:
-                        remaining_pct = 100 - p
-                        eta_seconds = elapsed * remaining_pct / p
-                        if eta_seconds > 3600:
-                            eta_str = f" 剩余{int(eta_seconds // 3600)}时{int((eta_seconds % 3600) // 60)}分"
-                        elif eta_seconds > 60:
-                            eta_str = f" 剩余{int(eta_seconds // 60)}分{int(eta_seconds % 60)}秒"
-                        else:
-                            eta_str = f" 剩余{int(eta_seconds)}秒"
-    
-                status = f"下载{media_type}流：{p}%"
-                if speed_str:
-                    status += f" ({speed_str})"
-                if eta_str:
-                    status += eta_str
-                
-                if p % 10 == 0:
-                    logger.debug(f"任务{task_id}：{status}")
-
-                current_progress = int(p)
-                if abs(current_progress - last_progress) >= 3 or time_diff >= 1.5:
-                    self._mutex.lock()
-                    task_info = self.active_tasks.get(task_id)
-                    if task_info:
-                        task_info['progress'] = self._calc_total_progress(p)
-                        if 'episode_progress' not in task_info:
-                            task_info['episode_progress'] = {}
-                        task_info['episode_progress'][str(ep_index)] = task_info['progress']
-                        cancelled = task_info.get('is_cancelled', False)
-                        paused = task_info.get('is_paused', False)
-                    else:
-                        task_info = self.paused_tasks.get(task_id)
-                        cancelled = task_info.get('is_cancelled', False) if task_info else False
-                        paused = True if task_info else False
-                    self._mutex.unlock()
-
-                    emit_status = status
-                    if chunk_progresses:
-                        import json
-                        try:
-                            emit_status = f"__CHUNKS__{json.dumps(chunk_progresses)}__ {status}"
-                        except Exception:
-                            pass
-                    self.episode_progress_updated.emit(task_id, ep_index, self._calc_total_progress(p), emit_status)
-                    last_time = current_time
-                    last_size = downloaded_size
-                    last_progress = current_progress
-
-                    if cancelled:
-                        raise Exception("任务已取消")
-                    if paused:
-                        raise Exception("TASK_PAUSED")
+            nonlocal last_time, last_size
+            now = time.monotonic()
+            elapsed = now - last_time
+            label = '视频' if media_type == 'video' else '音频'
+            status = f"{label} {p:.1f}% · {downloaded_size / 1048576:.1f} MB"
+            if elapsed > 0 and downloaded_size > last_size:
+                speed = (downloaded_size - last_size) / elapsed / 1024
+                status += f" · {speed / 1024:.2f} MB/s" if speed >= 1024 else f" · {speed:.0f} KB/s"
+                if 0 < p < 100:
+                    eta = int(downloaded_size * (100 - p) / p / (speed * 1024))
+                    status += f" · 剩余 {eta // 60}:{eta % 60:02d}"
+            last_time, last_size = now, downloaded_size
+            self._report_episode_progress(task_id, ep_index, p, status, media_type, chunk_progresses)
 
         def is_running():
-            if self._mutex.tryLock(10):
-                try:
-                    task_info = self.active_tasks.get(task_id)
-                    if not task_info:
-                        task_info = self.paused_tasks.get(task_id)
-                    running = task_info and not task_info.get('is_cancelled', False) and not task_info.get('is_paused', False)
-                    return running
-                finally:
-                    self._mutex.unlock()
-            return True
+            if task_info.get('executor') is not executor or task_info.get('is_paused'):
+                raise Exception("TASK_PAUSED")
+            if task_info.get('is_cancelled'):
+                return False
+            return extra_running is None or extra_running()
 
         try:
             logger.info(f"任务{task_id}：开始下载{media_type}流，线程：{threading.current_thread().name}")
-            file_path = task_info['parser'].download_file(
+            file_path = parser.download_file(
+                transfer=stream,
                 url=url,
                 save_path=task_info['save_path'],
                 progress_callback=progress_cb,
@@ -2903,50 +2832,71 @@ class DownloadManager(QObject):
             logger.error(f"任务{task_id}：{media_type}流下载失败：{str(e)}")
             raise
 
-    def _calc_total_progress(self, p):
-
+    def _report_episode_progress(self, task_id, ep_index, progress, status, stream=None, chunks=None):
+        self._mutex.lock()
         try:
-            p = float(p)
-            p = max(0, min(100, p))
+            task = self.active_tasks.get(task_id)
+            if not task or task.get('is_paused') or task.get('is_cancelled'):
+                return
+            total = max(1, task['total_episodes'])
+            if stream:
+                if ep_index in task.get('dual_streams', ()):
+                    streams = task.setdefault('stream_progress', {}).setdefault(ep_index, {})
+                    streams[stream] = progress
+                    progress = 0.9 * streams.get('video', 0) + 0.1 * streams.get('audio', 0)
+                progress = 10 + 0.8 * progress
+            episodes = task.setdefault('episode_progress', {})
+            progress = max(episodes.get(str(ep_index), 0), min(100, progress))
+            episodes[str(ep_index)] = progress
+            overall = sum(episodes.values()) / total
+            task['progress'] = overall
+            detail = f"第{ep_index + 1}集 · {status}" if total > 1 else status
+            if self.task_manager:
+                self.task_manager.update_task_progress(task_id, overall, detail)
+        finally:
+            self._mutex.unlock()
+        if chunks:
+            status = f"__CHUNKS__{list(chunks)}__ {status}"
+        self.episode_progress_updated.emit(task_id, ep_index, progress, status)
+        self.global_progress_updated.emit(overall, f"{overall:.1f}% · {detail}")
 
-            return p
-        except (ValueError, TypeError):
+    def _merge_progress(self, task_id, ep_index, pct):
+        self._report_episode_progress(task_id, ep_index, 90 + pct * 0.09, f"合并音视频 {pct:.1f}%")
 
-            return 0
-
-    def _monitor_tasks(self, task_id):
+    def _monitor_tasks(self, task_id, executor):
         import threading
         
         def monitor():
             try:
                 self._mutex.lock()
                 task_info = self.active_tasks.get(task_id)
-                if not task_info:
+                if not task_info or task_info.get('executor') is not executor:
                     self._mutex.unlock()
                     return
+                futures = tuple(task_info['futures'])
                 self._mutex.unlock()
 
                 completed_tasks = 0
-                total_tasks = len(task_info['futures'])
+                total_tasks = len(futures)
                 
-                future_to_index = {future: idx for idx, future in enumerate(task_info['futures'])}
+                future_to_index = {future: getattr(future, 'episode_index', idx) for idx, future in enumerate(futures)}
                 
-                for future in as_completed(task_info['futures']):
+                for future in as_completed(futures):
                     self._mutex.lock()
                     task_info = self.active_tasks.get(task_id)
-                    if not task_info or task_info['is_cancelled'] or task_info.get('is_paused'):
+                    if not task_info or task_info.get('executor') is not executor or task_info['is_cancelled'] or task_info.get('is_paused'):
                         self._mutex.unlock()
                         break
                     self._mutex.unlock()
 
                     try:
                         success, message = future.result()
-                        ep_index = future_to_index.get(future, 0)
+                        ep_index = future.episode_index
                         
                         if message == "TASK_PAUSED":
                             continue
                         
-                        if not success:
+                        if not success and message != "未获取到所选内容":
                             max_retries = self.config.get_app_setting("max_retry", 3) if self.config else 3
                             try:
                                 max_retries = int(max_retries)
@@ -2957,46 +2907,14 @@ class DownloadManager(QObject):
                                 try:
                                     self._mutex.lock()
                                     task_info = self.active_tasks.get(task_id)
-                                    if not task_info or task_info['is_cancelled'] or task_info.get('is_paused'):
+                                    if not task_info or task_info.get('executor') is not executor or task_info['is_cancelled'] or task_info.get('is_paused'):
                                         self._mutex.unlock()
                                         break
-                                    video_info = task_info.get('video_info', {})
-                                    bvid = video_info.get('bvid', '')
-                                    is_tv_mode = video_info.get('is_tv_mode', False)
-                                    parser = task_info.get('parser')
-                                    episodes_list = task_info.get('episodes', [])
-                                    retry_ep_info = episodes_list[ep_index] if ep_index < len(episodes_list) else {}
+                                    retry_ep_info = dict(task_info['episodes'][ep_index])
                                     self._mutex.unlock()
-                                    
-                                    new_media_info = None
-                                    if parser and bvid:
-                                        try:
-                                            new_media_info = parser.parse_media("video", bvid, is_tv_mode)
-                                        except Exception as parse_err:
-                                            logger.warning(f"任务{task_id}：重试解析失败：{parse_err}")
-                                    
-                                    if new_media_info and new_media_info.get('success'):
-                                        new_video_urls = new_media_info.get('video_urls', {})
-                                        new_audio_url = new_media_info.get('audio_url', '')
-                                        new_qualities = new_media_info.get('qualities', [])
-                                        if new_video_urls or new_audio_url:
-                                            self._mutex.lock()
-                                            task_info = self.active_tasks.get(task_id)
-                                            if task_info:
-                                                task_info['video_info'].update({
-                                                    'video_urls': new_video_urls,
-                                                    'audio_url': new_audio_url,
-                                                })
-                                                if new_qualities:
-                                                    task_info['video_info']['qualities'] = new_qualities
-                                                if ep_index < len(task_info.get('episodes', [])):
-                                                    task_info['episodes'][ep_index].update({
-                                                        'video_urls': new_video_urls,
-                                                        'audio_url': new_audio_url,
-                                                    })
-                                            self._mutex.unlock()
-                                            logger.info(f"任务{task_id}：重试解析成功，获取到新链接")
-                                    
+                                    # Resolve the failed episode by its own bvid/cid, never the first page.
+                                    for key in ('video_urls', 'audio_url'):
+                                        retry_ep_info.pop(key, None)
                                     retry_success, retry_message = self._download_episode(task_id, ep_index, retry_ep_info)
                                     if retry_success:
                                         success = True
@@ -3005,53 +2923,29 @@ class DownloadManager(QObject):
                                         break
                                     else:
                                         logger.warning(f"任务{task_id}：第{ep_index+1}集重试 {retry} 失败：{retry_message}")
-                                        import time as retry_time
-                                        retry_time.sleep(retry * 2)
+                                        if retry < max_retries:
+                                            time.sleep(retry * 2)
                                 except Exception as retry_err:
                                     logger.error(f"任务{task_id}：第{ep_index+1}集重试异常：{retry_err}")
                         
                         self._mutex.lock()
                         task_info = self.active_tasks.get(task_id)
-                        if task_info:
-                            if success:
-                                task_info['completed_episodes'] += 1
-                            else:
-                                task_info['failed_episodes'] += 1
-                            completed_tasks += 1
-                            total_processed = task_info['completed_episodes'] + task_info['failed_episodes']
-                        self._mutex.unlock()
-
-                        try:
-                            self.episode_finished.emit(task_id, ep_index, success, message)
-                            logger.info(f"任务{task_id}：结果：第{ep_index+1}集 {'成功' if success else '失败'} - {message}")
-                        except RuntimeError:
-            
-                            logger.warning("DownloadManager对象已被删除，无法发送信号")
+                        if not task_info or task_info.get('executor') is not executor:
+                            self._mutex.unlock()
                             return
-
-                        self._mutex.lock()
-                        task_info = self.active_tasks.get(task_id)
-                        if task_info:
-                            global_progress = (total_processed * 100) // task_info['total_episodes']
-                            try:
-                                self.global_progress_updated.emit(
-                                    global_progress,
-                                    f"任务{task_id}：{task_info['completed_episodes']}完成 / {task_info['failed_episodes']}失败（{total_processed}/{task_info['total_episodes']}）"
-                                )
-                            except RuntimeError:
-                
-                                logger.warning("DownloadManager对象已被删除，无法发送信号")
-                                return
-                            
-                            if self.task_manager:
-                                self.task_manager.update_task_progress(task_id, global_progress)
-                                try:
-                                    self.task_status_changed.emit(task_id)
-                                except RuntimeError:
-                    
-                                    logger.warning("DownloadManager对象已被删除，无法发送信号")
-                                    return
+                        if success:
+                            task_info['completed_episodes'] += 1
+                        else:
+                            task_info['failed_episodes'] += 1
+                        completed_tasks += 1
                         self._mutex.unlock()
+                        if message == "等待合并":
+                            continue
+                        if success:
+                            self._report_episode_progress(task_id, ep_index, 100, "已完成")
+                        self.episode_finished.emit(task_id, ep_index, success, message)
+                        self.task_status_changed.emit(task_id)
+                        logger.info(f"任务{task_id}：结果：第{ep_index+1}集 {'成功' if success else '失败'} - {message}")
                     except Exception as e:
                         if "CancelledError" in type(e).__name__:
                             logger.info(f"任务{task_id}：future被取消（暂停或取消）")
@@ -3066,10 +2960,14 @@ class DownloadManager(QObject):
 
                 self._mutex.lock()
                 task_info = self.active_tasks.get(task_id)
+                if task_info and task_info.get('executor') is not executor:
+                    self._mutex.unlock()
+                    return
                 was_paused = task_id in self.paused_tasks
                 if task_info and not task_info['is_cancelled'] and completed_tasks == total_tasks:
                     pending_merges = task_info.get('pending_merges', [])
                     if pending_merges:
+                        task_info["batch_merging"] = True
                         self._mutex.unlock()
                         merge_total = len(pending_merges)
                         merge_completed = 0
@@ -3080,12 +2978,13 @@ class DownloadManager(QObject):
                         except RuntimeError:
                             pass
 
-                        for merge_info in pending_merges:
+                        for merge_info in list(pending_merges):
                             self._mutex.lock()
                             task_info = self.active_tasks.get(task_id)
                             if not task_info or task_info['is_cancelled']:
                                 self._mutex.unlock()
                                 break
+                            pending_merges.remove(merge_info)
                             self._mutex.unlock()
 
                             ep_idx = merge_info['ep_index']
@@ -3099,7 +2998,7 @@ class DownloadManager(QObject):
                                 merge_status_batch = "正在重编码合并..."
                             else:
                                 merge_status_batch = "合并音视频..."
-                            self.episode_progress_updated.emit(task_id, ep_idx, 90, merge_status_batch)
+                            self._report_episode_progress(task_id, ep_idx, 90, merge_status_batch)
                             self.merge_started.emit(task_id, ep_idx)
 
                             try:
@@ -3110,7 +3009,8 @@ class DownloadManager(QObject):
                                 _vpm3 = task_info.get('video_process_mode', 'copy')
                                 _aq3_names = {0: "自动", 30251: "Hi-Res无损", 30250: "杜比全景声", 100010: "320K高音质", 30280: "192K高音质", 100009: "192K标准音质", 30232: "132K标准音质", 100008: "128K标准音质", 30216: "64K低音质"}
                                 logger.info(f"任务{task_id}批量合并：target_codecid={_t_cc3}, actual_codecid={_a_cc3}, audio_quality={_aq3_names.get(_aq3, _aq3)}, video_process_mode={_vpm3}")
-                                merge_result, merge_error = task_info['parser'].merge_media(v_path, a_path, o_path, kid, target_codecid=_t_cc3, actual_codecid=_a_cc3, audio_quality=_aq3, video_process_mode=_vpm3)
+                                merge_result, merge_error = task_info['parser'].merge_media(v_path, a_path, o_path, kid, target_codecid=_t_cc3, actual_codecid=_a_cc3, audio_quality=_aq3, video_process_mode=_vpm3,
+                                    progress_callback=lambda p, idx=ep_idx: self._merge_progress(task_id, idx, p))
                                 if not merge_result:
                                     raise Exception(f"合并失败：{merge_error}" if merge_error else "合并失败")
 
@@ -3123,14 +3023,18 @@ class DownloadManager(QObject):
                                         raise Exception("合并后文件不存在且备用保存失败")
 
                                 merge_completed += 1
-                                self.episode_progress_updated.emit(task_id, ep_idx, 100, "合并完成")
+                                ep = task_info['episodes'][ep_idx]
+                                ep.update(file_path=o_path, file_size=os.path.getsize(o_path))
+                                task_info['downloaded_episodes'].append(ep)
+                                self._report_episode_progress(task_id, ep_idx, 100, "合并完成")
                                 self.merge_finished.emit(task_id, ep_idx)
+                                self.episode_finished.emit(task_id, ep_idx, True, f"完成：{os.path.basename(o_path)}")
                                 logger.info(f"任务{task_id}：第{ep_idx+1}集合并完成")
                                 self._clean_temp_files([v_path, a_path])
                             except Exception as e:
                                 merge_failed += 1
                                 logger.error(f"任务{task_id}：第{ep_idx+1}集合并失败 - {str(e)}")
-                                self.episode_progress_updated.emit(task_id, ep_idx, 100, f"合并失败：{str(e)}")
+                                self.episode_finished.emit(task_id, ep_idx, False, f"合并失败：{e}")
                                 self._clean_temp_files([v_path, a_path])
                                 if os.path.exists(o_path):
                                     try:
@@ -3138,25 +3042,26 @@ class DownloadManager(QObject):
                                     except Exception:
                                         pass
 
+                        if not task_info:
+                            return
                         if merge_failed > 0:
                             task_info['failed_episodes'] += merge_failed
                             task_info['completed_episodes'] -= merge_failed
 
                         logger.info(f"任务{task_id}：批量合并完成，成功{merge_completed}个，失败{merge_failed}个")
-                        try:
-                            self.global_progress_updated.emit(95, f"任务{task_id}：批量合并完成，成功{merge_completed}个，失败{merge_failed}个")
-                        except RuntimeError:
-                            pass
-
                         self._mutex.lock()
                         task_info = self.active_tasks.get(task_id)
+                        if not task_info or task_info.get('is_cancelled'):
+                            self._mutex.unlock()
+                            return
 
                     task_end_time = time.time()
                     total_duration = task_end_time - task_info['task_start_time']
                     total_duration_str = f"{total_duration:.2f}秒"
                     logger.info(f"任务{task_id}：全部下载完成！成功{task_info['completed_episodes']}集，失败{task_info['failed_episodes']}集，总耗时：{total_duration_str}")
                     try:
-                        self.global_progress_updated.emit(100, f"任务{task_id}：全部完成！成功{task_info['completed_episodes']} 失败{task_info['failed_episodes']}，总耗时：{total_duration_str}")
+                        final_progress = task_info["progress"] if task_info["failed_episodes"] else 100
+                        self.global_progress_updated.emit(final_progress, f"任务{task_id}：处理结束，成功{task_info['completed_episodes']} 失败{task_info['failed_episodes']}，总耗时：{total_duration_str}")
                     except RuntimeError:
         
                         logger.warning("DownloadManager对象已被删除，无法发送信号")
@@ -3166,7 +3071,7 @@ class DownloadManager(QObject):
                     if self.task_manager:
                         task_data = {
                             "duration": total_duration_str,
-                            "progress": 100,
+                            "progress": final_progress,
                             "completed_episodes": task_info['completed_episodes'],
                             "failed_episodes": task_info['failed_episodes'],
                             "downloaded_episodes": task_info.get('downloaded_episodes', []),
@@ -3190,7 +3095,7 @@ class DownloadManager(QObject):
                 self._mutex.unlock()
                 
                 if not was_paused:
-                    self._cleanup_task(task_id)
+                    self._cleanup_task(task_id, executor)
                 else:
                     logger.info(f"任务{task_id}：暂停中，跳过清理")
             except Exception as e:
@@ -3200,18 +3105,19 @@ class DownloadManager(QObject):
                 except Exception:
                     pass
                 try:
-                    self._cleanup_task(task_id)
+                    self._cleanup_task(task_id, executor)
                 except Exception as cleanup_e:
                     logger.error(f"任务{task_id}：清理任务失败：{str(cleanup_e)}")
         
         monitor_thread = threading.Thread(target=monitor, daemon=True)
         monitor_thread.start()
 
-    def _cleanup_task(self, task_id):
+    def _cleanup_task(self, task_id, executor=None):
         self._mutex.lock()
         try:
             task_info = self.active_tasks.get(task_id)
-            if task_info:
+            if task_info and (executor is None or task_info.get('executor') is executor):
+                self._discard_transfers(task_info)
                 try:
                     
                     if task_info.get('executor'):
@@ -3259,12 +3165,19 @@ class DownloadManager(QObject):
         except Exception:
             pass
 
+    @staticmethod
+    def _discard_transfers(task_info):
+        for stream in task_info.pop('transfers', {}).values():
+            stream.close()
+
     def pause_task(self, task_id):
         logger.info(f"暂停任务：{task_id}")
         self._mutex.lock()
         task_info = self.active_tasks.get(task_id)
+        if task_info and task_info.get('batch_merging'):
+            self._mutex.unlock()
+            raise RuntimeError("正在合并文件，请等待合并完成")
         if task_info:
-
             task_info['is_paused'] = True
 
             task_info['paused_progress'] = task_info.get('progress', 0)
@@ -3300,9 +3213,10 @@ class DownloadManager(QObject):
         task_info = self.paused_tasks.get(task_id)
         if task_info:
 
+            if any(not f.done() for f in task_info.get("futures", [])):
+                self._mutex.unlock()
+                raise RuntimeError("上次下载正在暂停，请稍后再继续")
             del self.paused_tasks[task_id]
-            
-
             task_info['is_paused'] = False
             task_info['is_cancelled'] = False
             task_info['task_start_time'] = time.time()
@@ -3327,10 +3241,7 @@ class DownloadManager(QObject):
 
             try:
         
-                from config import ConfigLoader
-                config = ConfigLoader()
-                task_parser = BilibiliParser(config=config)
-                task_info['parser'] = task_parser
+                task_info['parser'] = self.parser_template
                 
                 task_info['executor'] = ThreadPoolExecutor(max_workers=self.max_threads)
                 task_info['futures'] = []
@@ -3343,13 +3254,17 @@ class DownloadManager(QObject):
                         downloaded_episode_ids.add(str(ep_id))
                 
 
-                episode_progress = task_info.get('episode_progress', {})
+                episode_progress = task_info.setdefault('episode_progress', {})
                 
+                pending_indices = {item['ep_index'] for item in task_info.get('pending_merges', [])}
                 for idx, ep in enumerate(task_info['episodes']):
-
+                    if idx in pending_indices:
+                        task_info['completed_episodes'] += 1
+                        continue
                     ep_id = ep.get('ep_index') or ep.get('page') or ep.get('cid')
                     if ep_id is not None and str(ep_id) in downloaded_episode_ids:
 
+                        episode_progress[str(idx)] = 100
                         self.episode_progress_updated.emit(task_id, idx, 100, "已完成")
                         continue
     
@@ -3385,6 +3300,7 @@ class DownloadManager(QObject):
                             pass
                     
                     if output_exists:
+                        episode_progress[str(idx)] = 100
                         self.episode_progress_updated.emit(task_id, idx, 100, "已完成")
                         current_downloaded = task_info.get("downloaded_episodes", [])
                         if ep not in current_downloaded:
@@ -3398,9 +3314,10 @@ class DownloadManager(QObject):
 
                     self.episode_progress_updated.emit(task_id, idx, ep_progress, "继续下载...")
                     future = task_info['executor'].submit(self._download_episode, task_id, idx, ep)
+                    future.episode_index = idx
                     task_info['futures'].append(future)
                 
-                self._monitor_tasks(task_id)
+                self._monitor_tasks(task_id, task_info['executor'])
                 logger.info(f"任务{task_id}已继续")
             except Exception as e:
                 logger.error(f"任务{task_id}继续失败：{str(e)}")
@@ -3414,6 +3331,7 @@ class DownloadManager(QObject):
             if task_id in self.active_tasks:
                 task_info = self.active_tasks[task_id]
                 task_info['is_cancelled'] = True
+                self._discard_transfers(task_info)
                 
     
                 if task_info.get('executor'):
@@ -3437,17 +3355,26 @@ class DownloadManager(QObject):
             
 
             elif task_id in self.paused_tasks:
-                del self.paused_tasks[task_id]
+                task_info = self.paused_tasks.pop(task_id)
+                task_info['is_cancelled'] = True
+                self._discard_transfers(task_info)
+                if self.task_manager:
+                    self.task_manager.update_task_status(task_id, "cancelled", "下载已取消")
+                    self.task_status_changed.emit(task_id)
                 logger.info(f"任务{task_id}已从暂停任务列表中移除")
             
 
             else:
 
-                new_queue = []
-                for task in self.task_queue:
-                    if task.get('task_id') != task_id:
-                        new_queue.append(task)
+                removed_queued = [t for t in self.task_queue if str(t.get('task_id')) == str(task_id)]
+                new_queue = [t for t in self.task_queue if str(t.get('task_id')) != str(task_id)]
                 self.task_queue = new_queue
+                if removed_queued and self.task_manager:
+                    self.task_manager.update_task_status(task_id, "cancelled", "下载已取消")
+                    try:
+                        self.task_status_changed.emit(task_id)
+                    except RuntimeError:
+                        pass
                 logger.info(f"任务{task_id}已从任务队列中移除")
             
     
@@ -3461,13 +3388,25 @@ class DownloadManager(QObject):
         task_ids = list(self.active_tasks.keys())
         for task_id in task_ids:
             self.active_tasks[task_id]['is_cancelled'] = True
+            self._discard_transfers(self.active_tasks[task_id])
 
         paused_ids = list(self.paused_tasks.keys())
         for task_id in paused_ids:
             self.paused_tasks[task_id]['is_cancelled'] = True
+            self._discard_transfers(self.paused_tasks[task_id])
 
+        queued_ids = [str(t.get('task_id')) for t in self.task_queue]
         self.task_queue.clear()
         self._mutex.unlock()
+
+        if self.task_manager and queued_ids:
+            for qid in queued_ids:
+                self.task_manager.update_task_status(qid, "cancelled", "下载已取消")
+            try:
+                for qid in queued_ids:
+                    self.task_status_changed.emit(qid)
+            except RuntimeError:
+                pass
 
         self._task_condition.wakeAll()
 

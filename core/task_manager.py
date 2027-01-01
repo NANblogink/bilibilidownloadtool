@@ -7,7 +7,8 @@ from datetime import datetime
 
 class TaskManager:
     def __init__(self):
-        self.tasks_file = "download_tasks.json"
+        from config import _get_app_dir
+        self.tasks_file = os.path.join(_get_app_dir(), "download_tasks.json")
         self._save_lock = threading.RLock()
         self._progress_lock = threading.Lock()
         self._flush_timer = None
@@ -102,17 +103,31 @@ class TaskManager:
             "temp_files": task_info.get("temp_files", []),
             "download_video": task_info.get("download_video", True),
             "download_danmaku": task_info.get("download_danmaku", False),
-            "danmaku_format": task_info.get("danmaku_format", "XML")
+            "danmaku_format": task_info.get("danmaku_format", "XML"),
+            **{key: task_info[key] for key in (
+                "download_content_type", "download_cover", "download_subtitle", "video_format",
+                "audio_format", "audio_quality", "video_process_mode", "video_output_codec",
+            ) if key in task_info},
         }
+        tid = task.get("id")
         with self._save_lock:
-            self.tasks.append(task)
+            existing = self.get_task(tid)
+            if existing is not None:
+                created = existing.get("created_at")
+                existing.update(task)
+                if created:
+                    existing["created_at"] = created
+                existing["updated_at"] = datetime.now().isoformat()
+                task = existing
+            else:
+                self.tasks.append(task)
             self.save_tasks()
         return task
 
     def update_task(self, task_id, updates):
         with self._save_lock:
             for task in self.tasks:
-                if task.get("id") == task_id:
+                if str(task.get("id")) == str(task_id):
                     task.update(updates)
                     task["updated_at"] = datetime.now().isoformat()
                     self.save_tasks()
@@ -121,7 +136,7 @@ class TaskManager:
 
     def get_task(self, task_id):
         for task in self.tasks:
-            if task.get("id") == task_id:
+            if str(task.get("id")) == str(task_id):
                 return task
         return None
 
@@ -133,7 +148,7 @@ class TaskManager:
 
     def delete_task(self, task_id):
         with self._save_lock:
-            self.tasks = [task for task in self.tasks if task.get("id") != task_id]
+            self.tasks = [task for task in self.tasks if str(task.get("id")) != str(task_id)]
             self.save_tasks()
         return True
 
@@ -143,34 +158,42 @@ class TaskManager:
             self.save_tasks()
         return True
 
-    def update_task_progress(self, task_id, progress):
+    def update_task_progress(self, task_id, progress, detail=None):
+        try:
+            progress = round(float(progress), 2)
+        except (TypeError, ValueError):
+            progress = 0.0
         with self._progress_lock:
             found = False
             for task in self.tasks:
-                if task.get("id") == task_id:
+                if str(task.get("id")) == str(task_id):
                     task["progress"] = progress
+                    if detail is not None:
+                        task["progress_text"] = detail
                     task["updated_at"] = datetime.now().isoformat()
                     found = True
                     break
             if not found:
                 return False
             if self._flush_timer is None:
-                timer = threading.Timer(1.0, self._flush_progress)
+                timer = threading.Timer(5.0, self._flush_progress)
                 timer.daemon = True
                 self._flush_timer = timer
                 timer.start()
             return True
 
     def update_task_status(self, task_id, status, error_message="", task_data=None):
-        updates = {"status": status}
+        updates = {"status": status, "progress_text": ""}
 
         if error_message and status == "failed":
             updates["error_message"] = error_message
         elif status == "completed":
             updates["completion_message"] = error_message if error_message else ""
             updates["error_message"] = ""
-        elif status in ("downloading", "pending", "cancelled"):
+        elif status in ("downloading", "pending", "paused", "cancelled"):
             updates["error_message"] = error_message if error_message else ""
+        if status == "paused" and error_message:
+            updates["progress_text"] = error_message
         if task_data:
             updates.update(task_data)
         return self.update_task(task_id, updates)

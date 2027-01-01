@@ -178,7 +178,7 @@ class ApiRequest:
                     
                     logger.debug(f"发送异步API请求: {url}")
                     
-                    def sync_request():
+                    def sync_request(url=url):
                         if 'Referer' not in self.session.headers:
                             self.session.headers.update({'Referer': 'https://www.bilibili.com'})
                         return self.session.get(url, timeout=timeout, allow_redirects=True)

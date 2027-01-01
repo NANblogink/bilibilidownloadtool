@@ -5,6 +5,7 @@ import re
 import json
 import logging
 import threading
+import tempfile
 
 import sip
 import requests
@@ -206,7 +207,9 @@ class EmojiDownloadThread(QThread):
             if self._stop_flag:
                 break
             text = emote.get("text", "") or f"emote_{i}"
-            url = emote.get("url", "")
+            url = emote.get("url") or emote.get("gif_url") or ""
+            if url.startswith("//"):
+                url = "https:" + url
             self.progress_updated.emit(i, total, text)
             if not url:
                 self.one_finished.emit(text, False, "URL为空")
@@ -234,19 +237,32 @@ class EmojiDownloadThread(QThread):
         self.all_finished.emit(success, fail)
 
     def _download_one(self, url, filepath):
+        temp_path = None
         try:
-            resp = requests.get(url, timeout=15, stream=True,
-                                headers={"User-Agent": "Mozilla/5.0"})
-            resp.raise_for_status()
-            with open(filepath, "wb") as f:
-                for chunk in resp.iter_content(chunk_size=8192):
-                    if self._stop_flag:
-                        return False, "已取消"
-                    if chunk:
-                        f.write(chunk)
+            with requests.Session() as session:
+                session.trust_env = False
+                with session.get(url, timeout=15, stream=True, headers={"User-Agent": "Mozilla/5.0"}) as resp:
+                    resp.raise_for_status()
+                    with tempfile.NamedTemporaryFile(dir=os.path.dirname(filepath), delete=False) as f:
+                        temp_path = f.name
+                        for chunk in resp.iter_content(chunk_size=8192):
+                            if self._stop_flag:
+                                return False, "已取消"
+                            if chunk:
+                                f.write(chunk)
+                        if not f.tell():
+                            return False, "图片内容为空"
+            os.replace(temp_path, filepath)
+            temp_path = None
             return True, ""
         except Exception as e:
             return False, str(e)
+        finally:
+            if temp_path:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
 
     @staticmethod
     def _get_ext_from_url(url):

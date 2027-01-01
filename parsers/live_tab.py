@@ -1375,7 +1375,7 @@ class LiveTab(QWidget):
         qn = self.record_quality_combo.currentData()
         duration = self.duration_spin.value()
 
-        def worker():
+        def worker(format_type=format_type):
             init_result = self.live_parser.room_init(room_id)
             if not init_result["success"]:
                 self._on_record_error(init_result.get("error", "房间号查询失败"))

@@ -1,193 +1,115 @@
 #!/usr/bin/env python3
 
 import re
-import logging
-from wbi_sign import WbiSign
+from urllib.parse import parse_qs, urljoin, urlsplit
 
-logger = logging.getLogger(__name__)
+import requests
 
 
-def _extract_space_search_keyword(url):
-    try:
-        from urllib.parse import urlparse, parse_qs, unquote
-        q = parse_qs(urlparse(url).query)
-        return (unquote((q.get('keyword') or [''])[0]) or '').strip()
-    except Exception:
-        return ''
+_LINK = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:https?://)?(?:(?:[\w-]+\.)*bilibili\.com|(?:www\.)?b23\.tv|bili2233\.cn)"
+    r"/[^\s<>，。；！？）】》]+", re.I,
+)
+_ID = re.compile(r"(?<![A-Za-z0-9])(?:BV1[a-z0-9]{9}|(?:av|ep|ss|au)[0-9]+)(?![A-Za-z0-9])", re.I)
+_SHORT_HOSTS = {"b23.tv", "www.b23.tv", "bili2233.cn"}
+
+
+def extract_media_link(text):
+    if not isinstance(text, str):
+        return ""
+    match = _LINK.search(text)
+    if match:
+        return match.group().rstrip(".,;!?)]}\"'")
+    if re.search(r"https?://", text, re.I):
+        return ""
+    match = _ID.search(text)
+    if not match:
+        return ""
+    suffix = re.match(r"\?[^\s，。；！？）】》]*", text[match.end():])
+    return match.group() + (suffix.group() if suffix else "")
+
+
+def _failure(message):
+    return {"type": "", "id": "", "error": message}
 
 
 class VideoParser:
-    def __init__(self):
-        self.wbi_sign = WbiSign()
-    
     def parse_media_url(self, url):
-        logger.info(f"开始解析链接: {url}")
+        link = extract_media_link(url)
+        if not link:
+            return _failure("无法解析链接类型")
+        if _ID.fullmatch(link.split("?")[0]):
+            link = "https://www.bilibili.com/" + link
+        elif "://" not in link:
+            link = "https://" + link
 
-        p_match = re.search(r'[?&]p=(\d+)', url)
-        page_from_url = int(p_match.group(1)) if p_match else None
+        # Inspect redirects individually so a short link never fetches an unrelated site.
+        page = None
+        for _ in range(5):
+            try:
+                parts = urlsplit(link)
+                host = parts.hostname or ""
+                if parts.scheme not in ("http", "https") or parts.username is not None:
+                    return _failure("无效的链接地址")
+                query = parse_qs(parts.query)
+                if "p" in query:
+                    raw = query["p"][0]
+                    if not re.fullmatch(r"[0-9]{1,9}", raw) or not int(raw):
+                        return _failure("分P编号必须为正整数")
+                    page = int(raw)
+                if host not in _SHORT_HOSTS:
+                    break
+                with requests.get(link, allow_redirects=False, stream=True, timeout=6) as response:
+                    if not response.is_redirect:
+                        return _failure(f"短链接未返回跳转地址（HTTP {response.status_code}）")
+                    link = urljoin(link, response.headers["Location"])
+            except (requests.RequestException, ValueError):
+                return _failure("短链接解析失败，请检查网络或粘贴完整链接")
+        else:
+            return _failure("短链接跳转次数过多")
 
-        live_match = re.search(r'live\.bilibili\.com/(\d+)', url, re.IGNORECASE)
-        if live_match:
-            room_id = live_match.group(1)
-            logger.info(f"解析成功: 类型=live, ID={room_id}")
-            return {"type": "live", "id": room_id, "error": ""}
+        if host != "bilibili.com" and not host.endswith(".bilibili.com"):
+            return _failure("短链接目标不是 B 站地址")
+        path = parts.path.strip("/")
+        if host == "live.bilibili.com":
+            match = re.match(r"(?:blanc/|h5/)?([0-9]+)(?:/|$)", path, re.I)
+            if match:
+                return {"type": "live", "id": match[1], "error": ""}
+        if host == "space.bilibili.com":
+            match = re.match(r"([0-9]+)(?:/|$)", path)
+            if match:
+                mid = match[1]
+                listing = re.match(r"[0-9]+/lists/([0-9]+)(?:/|$)", path, re.I)
+                if listing:
+                    kind = "series" if query.get("type", [""])[0].lower() == "series" else "season"
+                    return {"type": "space_list", "id": f"{mid}:{listing[1]}:{kind}", "error": ""}
+                if path.lower() == mid + "/search":
+                    return {"type": "space_search", "id": mid, "keyword": query.get("keyword", [""])[0].strip(), "error": ""}
+                return {"type": "space", "id": mid, "error": ""}
 
-        list_match = re.search(r'space\.bilibili\.com/(\d+)/lists/(\d+)', url, re.IGNORECASE)
-        if list_match:
-            list_mid, list_id = list_match.group(1), list_match.group(2)
-            type_match = re.search(r'[?&]type=(series|season)', url, re.IGNORECASE)
-            list_type = type_match.group(1).lower() if type_match else 'season'
-            logger.info(f"解析成功: 类型=space_list, mid={list_mid}, id={list_id}, type={list_type}")
-            return {"type": "space_list", "id": f"{list_mid}:{list_id}:{list_type}", "error": ""}
+        # Match path segments before query parameters. A BV suffix may itself contain "av123".
+        code = next((part for part in path.split("/") if _ID.fullmatch(part)), None)
+        if not code:
+            for key, prefix in (("bvid", ""), ("aid", "av"), ("ep_id", "ep"), ("season_id", "ss")):
+                value = prefix + query.get(key, [""])[0]
+                if _ID.fullmatch(value):
+                    code = value
+                    break
+        if not code and path.lower().startswith("audio") and query.get("sid", [""])[0].isdigit():
+            code = "au" + query["sid"][0]
+        if not code:
+            return _failure("无法解析链接类型")
+        prefix, value = code[:2].lower(), code[2:]
+        if prefix == "bv":
+            kind = "sponsor" if "sponsor" in link or "充电" in str(url) else "video"
+            return {"type": kind, "id": "BV" + value, "page": page, "error": ""}
+        if prefix == "av":
+            return {"type": "av", "id": value, "page": page, "error": ""}
+        if prefix == "au":
+            return {"type": "audio", "id": value, "error": ""}
+        kind = "cheese" if path.lower().startswith("cheese/") else "bangumi"
+        return {"type": kind, "id": code.lower() if prefix == "ep" else value, "error": ""}
 
-        space_search_match = re.search(r'space\.bilibili\.com/(\d+)/search', url, re.IGNORECASE)
-        if space_search_match:
-            mid = space_search_match.group(1)
-            keyword = _extract_space_search_keyword(url)
-            logger.info(f"解析成功: 类型=space_search, mid={mid}, keyword={keyword}")
-            return {"type": "space_search", "id": mid, "keyword": keyword, "error": ""}
-
-        space_match = re.search(r'space\.bilibili\.com/(\d+)', url, re.IGNORECASE)
-        if space_match:
-            mid = space_match.group(1)
-            logger.info(f"解析成功: 类型=space, ID={mid}")
-            return {"type": "space", "id": mid, "error": ""}
-
-        if 'cheese' in url:
-            cheese_match = re.search(r'cheese/play/ss(\d+)', url, re.IGNORECASE)
-            if cheese_match:
-                cheese_id = cheese_match.group(1)
-                logger.info(f"解析成功: 类型=cheese, ID={cheese_id}")
-                return {"type": "cheese", "id": cheese_id, "error": ""}
-
-            cheese_ep_match = re.search(r'cheese/play/ep(\d+)', url, re.IGNORECASE)
-            if cheese_ep_match:
-                ep_id = cheese_ep_match.group(1)
-                logger.info(f"解析成功: 类型=cheese, ID=ep{ep_id}")
-                return {"type": "cheese", "id": f"ep{ep_id}", "error": ""}
-
-        audio_match = re.search(r'audio/au(\d+)', url, re.IGNORECASE)
-        if audio_match:
-            audio_id = audio_match.group(1)
-            logger.info(f"解析成功: 类型=audio, ID={audio_id}")
-            return {"type": "audio", "id": audio_id, "error": ""}
-        audio_sid_match = re.search(r'[?&]sid=(\d+)', url)
-        if audio_sid_match and 'audio' in url:
-            audio_id = audio_sid_match.group(1)
-            logger.info(f"解析成功: 类型=audio, ID={audio_id}")
-            return {"type": "audio", "id": audio_id, "error": ""}
-
-        av_match_orig = re.search(r'av(\d+)', url, re.IGNORECASE)
-        if av_match_orig:
-            av_id = av_match_orig.group(1)
-            logger.info(f"解析成功: 类型=av, ID={av_id}")
-            return {"type": "av", "id": av_id, "page": page_from_url, "error": ""}
-
-        bv_match_orig = re.search(r'(BV1[0-9A-Za-z]{9})', url)
-        if bv_match_orig:
-            bvid = bv_match_orig.group(1)
-            if '充电' in url or 'sponsor' in url:
-                logger.info(f"解析成功: 类型=sponsor, ID={bvid}")
-                return {"type": "sponsor", "id": bvid, "error": ""}
-            logger.info(f"解析成功: 类型=video, ID={bvid}, page={page_from_url}")
-            return {"type": "video", "id": bvid, "page": page_from_url, "error": ""}
-
-        ep_match_orig = re.search(r'ep(\d+)', url, re.IGNORECASE)
-        if ep_match_orig:
-            ep_id = ep_match_orig.group(1)
-            logger.info(f"解析成功: 类型=bangumi, ID=ep{ep_id}")
-            return {"type": "bangumi", "id": f"ep{ep_id}", "error": ""}
-
-        final_url = url
-        try:
-            import requests
-            response = requests.get(url, allow_redirects=True, timeout=3)
-            final_url = response.url
-            logger.info(f"重定向后的链接: {final_url}")
-        except Exception as e:
-            logger.info(f"获取重定向链接失败: {str(e)}")
-
-        p_match_final = re.search(r'[?&]p=(\d+)', final_url)
-        if p_match_final:
-            page_from_url = int(p_match_final.group(1))
-
-        list_match_final = re.search(r'space\.bilibili\.com/(\d+)/lists/(\d+)', final_url, re.IGNORECASE)
-        if list_match_final:
-            list_mid, list_id = list_match_final.group(1), list_match_final.group(2)
-            type_match_final = re.search(r'[?&]type=(series|season)', final_url, re.IGNORECASE)
-            list_type = type_match_final.group(1).lower() if type_match_final else 'season'
-            logger.info(f"解析成功: 类型=space_list, mid={list_mid}, id={list_id}, type={list_type}")
-            return {"type": "space_list", "id": f"{list_mid}:{list_id}:{list_type}", "error": ""}
-
-        space_search_match = re.search(r'space\.bilibili\.com/(\d+)/search', final_url, re.IGNORECASE)
-        if space_search_match:
-            mid = space_search_match.group(1)
-            keyword = _extract_space_search_keyword(final_url)
-            logger.info(f"解析成功: 类型=space_search, mid={mid}, keyword={keyword}")
-            return {"type": "space_search", "id": mid, "keyword": keyword, "error": ""}
-
-        space_match = re.search(r'space\.bilibili\.com/(\d+)', final_url, re.IGNORECASE)
-        if space_match:
-            mid = space_match.group(1)
-            logger.info(f"解析成功: 类型=space, ID={mid}")
-            return {"type": "space", "id": mid, "error": ""}
-
-        audio_match2 = re.search(r'audio/au(\d+)', final_url, re.IGNORECASE)
-        if audio_match2:
-            audio_id = audio_match2.group(1)
-            logger.info(f"解析成功: 类型=audio, ID={audio_id}")
-            return {"type": "audio", "id": audio_id, "error": ""}
-
-        if 'cheese' in final_url:
-            cheese_match = re.search(r'cheese/play/ss(\d+)', final_url, re.IGNORECASE)
-            if cheese_match:
-                cheese_id = cheese_match.group(1)
-                logger.info(f"解析成功: 类型=cheese, ID={cheese_id}")
-                return {"type": "cheese", "id": cheese_id, "error": ""}
-
-            cheese_ep_match = re.search(r'cheese/play/ep(\d+)', final_url, re.IGNORECASE)
-            if cheese_ep_match:
-                ep_id = cheese_ep_match.group(1)
-                logger.info(f"解析成功: 类型=cheese, ID=ep{ep_id}")
-                return {"type": "cheese", "id": f"ep{ep_id}", "error": ""}
-
-        av_match = re.search(r'av(\d+)', final_url, re.IGNORECASE)
-        if av_match:
-            av_id = av_match.group(1)
-            logger.info(f"解析成功: 类型=av, ID={av_id}")
-            return {"type": "av", "id": av_id, "page": page_from_url, "error": ""}
-
-        bv_match = re.search(r'(BV1[0-9A-Za-z]{9})', final_url)
-        if bv_match:
-            bvid = bv_match.group(1)
-
-            if '充电' in final_url or 'sponsor' in final_url:
-                logger.info(f"解析成功: 类型=sponsor, ID={bvid}")
-                return {"type": "sponsor", "id": bvid, "error": ""}
-            logger.info(f"解析成功: 类型=video, ID={bvid}, page={page_from_url}")
-            return {"type": "video", "id": bvid, "page": page_from_url, "error": ""}
-
-        ep_match = re.search(r'ep(\d+)', final_url, re.IGNORECASE)
-        if ep_match:
-            ep_id = ep_match.group(1)
-            logger.info(f"解析成功: 类型=bangumi, ID=ep{ep_id}")
-            return {"type": "bangumi", "id": f"ep{ep_id}", "error": ""}
-
-        ss_match = re.search(r'ss(\d+)', final_url, re.IGNORECASE)
-        if ss_match:
-            ss_id = ss_match.group(1)
-            logger.info(f"解析成功: 类型=bangumi, ID={ss_id}")
-            return {"type": "bangumi", "id": ss_id, "error": ""}
-
-        live_match = re.search(r'live\.bilibili\.com/(\d+)', final_url, re.IGNORECASE)
-        if live_match:
-            room_id = live_match.group(1)
-            logger.info(f"解析成功: 类型=live, ID={room_id}")
-            return {"type": "live", "id": room_id, "error": ""}
-
-        logger.info("解析失败: 无法解析链接类型")
-        return {"type": "", "id": "", "error": "无法解析链接类型"}
-    
     def av2bv(self, aid):
         XOR_CODE = 23442827791579
         MASK_CODE = 2251799813685247

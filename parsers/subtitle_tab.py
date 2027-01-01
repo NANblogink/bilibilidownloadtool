@@ -66,6 +66,7 @@ def _safe_filename(name):
 
 def _new_session(cookies=None):
     s = requests.Session()
+    s.trust_env = False
     s.headers.update({"User-Agent": _UA, "Referer": "https://www.bilibili.com"})
     if cookies:
         s.cookies.update(cookies)
@@ -298,7 +299,7 @@ class SubtitleContentThread(QThread):
                 return
             if not url.startswith("http"):
                 url = "https:" + url
-            r = requests.get(url, timeout=15, headers=_SUB_HEADERS)
+            r = _new_session().get(url, timeout=15, headers=_SUB_HEADERS)
             r.raise_for_status()
             sub_json = r.json()
             body = sub_json.get("body", []) if isinstance(sub_json, dict) else []
@@ -354,7 +355,7 @@ class SubtitleDownloadThread(QThread):
                     continue
                 if not url.startswith("http"):
                     url = "https:" + url
-                r = requests.get(url, timeout=15, headers=_SUB_HEADERS)
+                r = _new_session().get(url, timeout=15, headers=_SUB_HEADERS)
                 r.raise_for_status()
                 srt = _body_to_srt(r.json().get("body", []))
                 if not srt:

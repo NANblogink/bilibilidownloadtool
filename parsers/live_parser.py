@@ -33,6 +33,7 @@ class LiveParser:
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session = requests.Session()
+        self.session.trust_env = False
 
         self._headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',

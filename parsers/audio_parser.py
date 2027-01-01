@@ -1,5 +1,8 @@
 
 import logging
+import re
+import unicodedata
+from urllib.parse import unquote
 import requests
 
 logger = logging.getLogger(__name__)
@@ -55,6 +58,7 @@ class AudioParser:
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session = requests.Session()
+        self.session.trust_env = False
 
         self._headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
@@ -121,28 +125,27 @@ class AudioParser:
     def parse_auid(raw):
         if not raw:
             return ""
-        raw = str(raw).strip()
-        import re
-        m = re.search(r'au(\d+)', raw, re.IGNORECASE)
-        if m:
-            return m.group(1)
-        m = re.search(r'[?&]sid=(\d+)', raw)
-        if m:
-            return m.group(1)
-        m = re.search(r'audio/(\d+)', raw)
-        if m:
-            return m.group(1)
-        if raw.isdigit():
-            return raw
-        return ""
-
+        raw = unicodedata.normalize("NFKC", unquote(str(raw))).strip()
+        raw = re.sub(r"[\u200b-\u200d\ufeff]", "", raw)
+        # Older chart rows incorrectly prefixed copyright music IDs with "au".
+        match = re.search(r"(?<![a-z0-9])(?:au\s*)?(MA[0-9]+)(?![a-z0-9])", raw, re.I)
+        if match:
+            return match.group(1).upper()
+        match = re.search(r"(?:(?<![a-z0-9])(?:au\s*|audio/)|[?&]sid=)([0-9]+)(?![a-z0-9])", raw, re.I)
+        if match:
+            return match.group(1)
+        return raw if re.fullmatch(r"[0-9]+", raw) else ""
 
     def get_song_info(self, sid):
+        if not str(sid).isdigit():
+            return {"success": False, "error": "MA 是版权音乐库编号，该接口需要数字 au 号"}
         url = f"{AUDIO_WEB_BASE}/song/info"
         result = self._get(url, {"sid": sid})
         if not result["success"]:
             return result
         d = result["data"] or {}
+        if not d:
+            return {"success": False, "error": "未找到该音频"}
         statistic = d.get("statistic", {}) or {}
         vip_info = d.get("vipInfo", {}) or {}
         return {
@@ -212,6 +215,8 @@ class AudioParser:
         return {"success": True, "data": members}
 
     def get_song_lyric(self, sid):
+        if not str(sid).isdigit():
+            return {"success": False, "error": "MA 是版权音乐库编号，该接口需要数字 au 号"}
         url = f"{AUDIO_WEB_BASE}/song/lyric"
         result = self._get(url, {"sid": sid})
         if not result["success"]:
@@ -247,6 +252,8 @@ class AudioParser:
         }
 
     def get_stream_url_full(self, songid, quality=2, privilege=2, mid=0, platform="web"):
+        if not str(songid).isdigit():
+            return {"success": False, "error": "MA 是版权音乐库编号，该接口需要数字 au 号"}
         url = f"{AUDIO_API_BASE}/url"
         params = {
             "songid": songid,
@@ -329,6 +336,24 @@ class AudioParser:
                 for item in (arr or []) if isinstance(item, dict)
             ]
         return {"success": True, "data": periods}
+
+    def find_chart_song(self, music_id):
+        # MA IDs omit the period. Check the default and latest charts only.
+        periods = self.get_rank_periods()
+        if not periods["success"]:
+            return periods
+        rows = [row for group in periods["data"].values() for row in group if row.get("id")]
+        if not rows:
+            return {"success": True, "data": {}}
+        latest = max(rows, key=lambda row: row.get("publish_time") or 0)
+        for lid in dict.fromkeys([rows[0]["id"], latest["id"]]):
+            songs = self.get_rank_music_list(lid)
+            if not songs["success"]:
+                return songs
+            for song in songs["data"]:
+                if str(song.get("music_id")).upper() == music_id:
+                    return {"success": True, "data": song}
+        return {"success": True, "data": {}}
 
     def get_rank_detail(self, list_id):
         url = f"{TOPLIST_API_BASE}/detail"

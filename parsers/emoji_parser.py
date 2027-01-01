@@ -25,6 +25,7 @@ class EmojiParser:
         self.cookies = cookies or {}
         self.csrf_token = csrf_token
         self.session = requests.Session()
+        self.session.trust_env = False
 
         self._headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
@@ -71,6 +72,8 @@ class EmojiParser:
             return None
         emote_list = []
         for emote in pkg.get("emote", []) or []:
+            if not isinstance(emote, dict):
+                continue
             meta = emote.get("meta", {}) or {}
             emote_list.append({
                 "id": emote.get("id"),
@@ -107,7 +110,7 @@ class EmojiParser:
         packages = result["data"].get("packages", []) or []
         return {
             "success": True,
-            "data": [self._format_package(p) for p in packages if self._format_package(p)]
+            "data": [self._format_package(p) for p in packages if isinstance(p, dict)]
         }
 
     def get_all_emojis(self, business="reply"):
@@ -121,8 +124,8 @@ class EmojiParser:
         return {
             "success": True,
             "data": {
-                "user_packages": [self._format_package(p) for p in user_packages if self._format_package(p)],
-                "all_packages": [self._format_package(p) for p in all_packages if self._format_package(p)],
+                "user_packages": [self._format_package(p) for p in user_packages if isinstance(p, dict)],
+                "all_packages": [self._format_package(p) for p in all_packages if isinstance(p, dict)],
             }
         }
 
@@ -138,5 +141,5 @@ class EmojiParser:
         packages = result["data"].get("packages", []) or []
         return {
             "success": True,
-            "data": [self._format_package(p) for p in packages if self._format_package(p)]
+            "data": [self._format_package(p) for p in packages if isinstance(p, dict)]
         }

@@ -1,4 +1,5 @@
 import requests
+import shutil
 import logging
 import hashlib
 import json
@@ -107,7 +108,6 @@ class CloudService:
     @staticmethod
     def _machine_identity():
         import platform
-        import hashlib
         parts = []
         try:
             parts.append(platform.node() or '')
@@ -278,7 +278,7 @@ class CloudService:
         except Exception as e:
             logger.debug(f"自建API检查失败: {e}")
 
-        return {"has_update": False}
+        return {"has_update": False, "error": "更新服务不可用"}
 
     def _check_custom_api(self, channel="stable"):
         try:

@@ -40,8 +40,8 @@ def _fatal_error_dialog(title, message):
 
     def _copy_logs():
         try:
-            from ui import copy_logs_for_support
-            return copy_logs_for_support()
+            from logger_config import copy_logs_to_clipboard
+            return copy_logs_to_clipboard()
         except Exception:
             return False
 
@@ -111,12 +111,10 @@ def _fatal_error_dialog(title, message):
         "border-radius: 4px; padding: 8px 16px; font-size: 13px; }"
         "QPushButton:hover { background-color: #f0f0f0; }")
     def _on_copy():
-        _copy_logs()
-        try:
-            from ui import windows_notify
-            windows_notify("日志已复制", "日志已复制到剪贴板，可直接粘贴发送给作者")
-        except Exception:
-            pass
+        if _copy_logs():
+            copy_btn.setText("日志已复制")
+        else:
+            copy_btn.setText("复制失败，请查看上方日志路径")
     copy_btn.clicked.connect(_on_copy)
     btn_row.addWidget(copy_btn)
 
@@ -147,13 +145,17 @@ def _fatal_error_dialog(title, message):
 
 def _fatal_error_exit(title, message):
     _STARTUP_STATE['fatal_dialog'] = True
-    try:
-        import traceback as _tb
-        _log_path = os.path.join(os.path.expanduser('~'), 'bilidown_startup_error.log')
-        with open(_log_path, 'a', encoding='utf-8') as f:
-            f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {title} =====\n{message}\n")
-    except Exception:
-        pass
+    from logger_config import get_log_dir
+    for folder in (get_log_dir(), os.path.expanduser('~')):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, 'bilidown_startup_error.log')
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {title} =====\n{message}\n")
+            message = f"启动日志已保存到 {path}\n\n{message}"
+            break
+        except OSError:
+            continue
     if sys.platform == 'win32':
         _on_main_thread = True
         try:
@@ -201,7 +203,7 @@ if sys.platform == 'win32' and getattr(sys, 'frozen', False):
 
 if IS_WINDOWS:
     try:
-        _internal_dir = os.path.join(os.path.dirname(sys.executable), '_internal')
+        _internal_dir = getattr(sys, '_MEIPASS', os.path.join(os.path.dirname(sys.executable), '_internal'))
         _qt_bin_dir = os.path.join(_internal_dir, 'PyQt5', 'Qt5', 'bin')
         _qt_resources_dir = os.path.join(_internal_dir, 'PyQt5', 'Qt5', 'resources')
         _qt_plugins_dir = os.path.join(_internal_dir, 'PyQt5', 'Qt5', 'plugins')
@@ -245,12 +247,14 @@ class _HangRecovered(Exception):
 def qt_message_handler(msg_type, msg_log_context, msg_string):
     pass
 
-from PyQt5.QtCore import qInstallMessageHandler
-qInstallMessageHandler(qt_message_handler)
-
-from PyQt5.QtWidgets import QApplication, QSplashScreen, QLabel, QVBoxLayout, QWidget, QProgressBar
-from PyQt5.QtGui import QFont, QColor, QPalette
-from PyQt5.QtCore import Qt, QTimer
+try:
+    from PyQt5.QtCore import qInstallMessageHandler
+    qInstallMessageHandler(qt_message_handler)
+    from PyQt5.QtWidgets import QApplication, QSplashScreen, QLabel, QVBoxLayout, QWidget, QProgressBar
+    from PyQt5.QtGui import QFont, QColor, QPalette
+    from PyQt5.QtCore import Qt, QTimer
+except (ImportError, OSError):
+    _fatal_error_exit("启动失败", "无法加载 Qt 界面组件。请完全退出后从原入口重新启动。\n" + traceback.format_exc())
 from ui import BilibiliDownloader, run_on_main_thread
 from bilibili_parser import BilibiliParser
 from downloader import DownloadManager
@@ -867,11 +871,8 @@ if __name__ == "__main__":
             global window
             _STARTUP_STATE['constructing'] = True
             try:
-                window = BilibiliDownloader(
-                    config=config,
-                    task_manager=task_manager[0],
-                    download_manager=download_manager[0]
-                )
+                from ui import create_themed_window
+                window = create_themed_window(config, task_manager[0], download_manager[0])
                 window.parser = parser[0]
                 _STARTUP_STATE['constructing'] = False
             except Exception:
@@ -927,7 +928,7 @@ if __name__ == "__main__":
                     _last_maxed = False
                 saved_geo = config.get_app_setting("window_geometry", "")
                 screen = QApplication.primaryScreen()
-                if _start_max or _last_maxed:
+                if _start_max or (_last_maxed and isinstance(window, BilibiliDownloader)):
                     if not saved_geo and screen:
                         window.setGeometry(screen.availableGeometry())
                     window.showMaximized()
@@ -993,6 +994,21 @@ if __name__ == "__main__":
             print("window已准备好，继续执行init_after_ui")
             if tool_missing:
                 def show_tool_missing_dialog():
+                    if not isinstance(window, BilibiliDownloader):
+                        try:
+                            from ui_modern.dialogs import ask_confirm
+                            if ask_confirm(
+                                window,
+                                "工具缺失提示",
+                                "检测到 FFmpeg 和 Bento4 工具未完整安装",
+                                "这些工具对于视频合并与解密处理非常重要，是否立即安装？",
+                                confirm_text="立即安装",
+                                cancel_text="稍后安装",
+                            ):
+                                QTimer.singleShot(100, lambda: window.install_tools())
+                            return
+                        except Exception:
+                            pass
                     from PyQt5.QtWidgets import QMessageBox, QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout
                     from PyQt5.QtCore import Qt
                     dialog = QDialog(window)
@@ -1055,24 +1071,20 @@ if __name__ == "__main__":
                 def check_hevc():
                     hevc_supported = parser[0].check_hevc_support()
                     window.signal_emitter.hevc_checked.emit(hevc_supported)
-                def check_cookie():
-                    if parser[0].cookies:
-                        success, msg = parser[0].verify_cookie()
-                        if not success:
-                            window.signal_emitter.show_notification.emit("您的登录状态已过期，请重新登录", "warning")
                 def load_user_info():
-                    user_info = parser[0].get_user_info()
-                    window.signal_emitter.user_info_updated.emit(user_info)
+                    if parser[0].cookies:
+                        user_info = parser[0].get_user_info(force_refresh=True)
+                        if user_info.get("login_expired"):
+                            window.signal_emitter.show_notification.emit("您的登录状态已过期，请重新登录", "warning")
+                        window.signal_emitter.user_info_updated.emit(user_info)
                 import threading
-                def run_init_tasks():
+                def run_init_task(task):
                     try:
-                        check_hevc()
-                        check_cookie()
-                        load_user_info()
+                        task()
                     except Exception as e:
                         logger.error(f"初始化任务失败: {str(e)}")
-                thread = threading.Thread(target=run_init_tasks, daemon=True)
-                thread.start()
+                for task in (load_user_info, check_hevc):
+                    threading.Thread(target=run_init_task, args=(task,), daemon=True).start()
             def handle_cookie_verification(cookie_input):
                 print(f"收到Cookie验证请求，Cookie长度：{len(cookie_input)}")
                 def verify_in_thread():
@@ -1137,75 +1149,24 @@ if __name__ == "__main__":
                     def poll_in_thread():
                         try:
                             if parser[0] and parser[0].cookies:
-                                success, msg = parser[0].verify_cookie()
-                                if not success:
-                                    window.signal_emitter.user_info_updated.emit({"success": False})
+                                info = parser[0].get_user_info(force_refresh=True)
+                                if info.get("success") or info.get("login_expired"):
+                                    window.signal_emitter.user_info_updated.emit(info)
+                                else:
+                                    logger.warning("暂时无法校验登录状态，保留原显示")
                         except Exception as e:
                             logger.warning(f"Cookie轮询验证失败: {e}")
                         run_on_main_thread(lambda: QTimer.singleShot(5 * 60 * 1000, poll_cookie_status))
                     thread = threading.Thread(target=poll_in_thread, daemon=True)
                     thread.start()
-                poll_cookie_status()
+                QTimer.singleShot(5 * 60 * 1000, poll_cookie_status)
             start_cookie_polling()
+            from core.parse_request import start_parse
+
             def handle_parse_media(url, is_tv_mode, episode_page=0, parse_mode=None):
-                print("=== handle_parse_media被调用 ===")
-                if parse_mode == "auto" or not parse_mode:
-                    parse_mode = None
-                try:
-                    _rw = getattr(window, 'episode_range_edit', None)
-                    episode_range = _rw.text().strip() if _rw else ""
-                except Exception:
-                    episode_range = ""
-                print(f"URL: {url}, is_tv_mode: {is_tv_mode}, episode_page: {episode_page}, parse_mode: {parse_mode}, episode_range: {episode_range}")
-                def progress_callback(progress, message):
-                    print(f"解析进度: {progress}%, {message}")
-                    window.signal_emitter.parse_progress.emit(int(progress), message)
-                def parse_in_thread():
-                    print("=== parse_in_thread开始执行 ===")
-                    try:
-                        print("开始解析URL...")
-                        if parser[0] is None:
-                            print("解析器未初始化")
-                            window.signal_emitter.parse_finished.emit({"success": False, "error": "解析器未初始化，请重启应用"})
-                            return
-                        media_parse_result = parser[0].parse_media_url(url)
-                        print(f"media_parse_result: {media_parse_result}")
-                        if media_parse_result.get("error"):
-                            print("发送解析失败信号")
-                            window.signal_emitter.parse_finished.emit({"success": False, "error": media_parse_result["error"]})
-                            return
-                        media_type = media_parse_result["type"]
-                        media_id = media_parse_result["id"]
-                        print(f"media_type: {media_type}, media_id: {media_id}")
-                        if not media_type or not media_id:
-                            print("发送无效媒体ID信号")
-                            window.signal_emitter.parse_finished.emit({"success": False, "error": "未识别到有效媒体ID（支持BV/ss/av号）"})
-                            return
-                        try:
-                            print("开始解析媒体信息...")
-                            url_page = media_parse_result.get("page")
-                            if url_page and not episode_page and parse_mode != "video_only":
-                                episode_page = url_page
-                            ep = episode_page if episode_page and episode_page > 0 else None
-                            media_info = parser[0].parse_media(media_type, media_id, is_tv_mode, progress_callback, episode_page=ep, parse_mode=parse_mode, episode_range=episode_range)
-                            print(f"media_info获取成功，发送信号")
-                            window.signal_emitter.parse_finished.emit(media_info)
-                        except Exception as e:
-                            logger.error(f"解析媒体信息失败: {e}")
-                            import traceback
-                            logger.debug("traceback", exc_info=True)
-                            window.signal_emitter.parse_finished.emit({"success": False, "error": f"解析失败：{str(e)}"})
-                    except Exception as e:
-                        logger.warning(f"解析URL失败: {e}")
-                        import traceback
-                        logger.debug("traceback", exc_info=True)
-                        window.signal_emitter.parse_finished.emit({"success": False, "error": f"解析失败：{str(e)}"})
-                print("启动解析线程")
-                thread = threading.Thread(target=parse_in_thread, daemon=True)
-                thread.start()
-            print("=== 连接parse_start信号 ===")
+                start_parse(window, parser[0], url, is_tv_mode, episode_page, parse_mode)
+
             window.signal_emitter.parse_start.connect(handle_parse_media)
-            print("=== parse_start信号连接成功 ===")
             window.signal_emitter.start_download.connect(download_manager[0].start_download)
             def handle_same_task_exists(download_params):
                 print("检测到相同任务已存在，打开下载窗口")
@@ -1216,7 +1177,7 @@ if __name__ == "__main__":
                         for w in window.batch_windows.values():
                             try:
                                 from ui import BatchDownloadWindow
-                                if isinstance(w, BatchDownloadWindow):
+                                if not isinstance(window, BilibiliDownloader) or isinstance(w, BatchDownloadWindow):
                                     existing_window = w
                                     break
                             except Exception:
@@ -1237,11 +1198,17 @@ if __name__ == "__main__":
             window.signal_emitter.same_task_exists.connect(handle_same_task_exists)
             def handle_cancel_download():
                 download_manager[0].cancel_all()
-                run_on_main_thread(lambda: window.status_label.setText("下载已取消"))
+                def _mark_cancelled():
+                    if hasattr(window, "status_label") and window.status_label is not None:
+                        window.status_label.setText("下载已取消")
+                    elif hasattr(window, "update_download_progress"):
+                        window.update_download_progress(0, "下载已取消")
+                run_on_main_thread(_mark_cancelled)
             window.signal_emitter.cancel_download.connect(handle_cancel_download)
-            download_manager[0].global_progress_updated.connect(window.update_download_progress)
-            download_manager[0].episode_progress_updated.connect(window.update_episode_progress)
-            download_manager[0].episode_finished.connect(window.finish_episode)
+            if isinstance(window, BilibiliDownloader):
+                download_manager[0].global_progress_updated.connect(window.update_download_progress)
+                download_manager[0].episode_progress_updated.connect(window.update_episode_progress)
+                download_manager[0].episode_finished.connect(window.finish_episode)
             if hasattr(window, 'floating_ball') and window.floating_ball:
                 download_manager[0].global_progress_updated.connect(window.floating_ball.update_download_progress)
                 download_manager[0].episode_progress_updated.connect(window.floating_ball.update_episode_progress)
@@ -1287,12 +1254,16 @@ if __name__ == "__main__":
                 import traceback
                 import os
                 error_msg = ''.join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+                logger.error("全局未捕获异常:\n%s", error_msg)
                 file_path = "未知文件"
                 line_number = 0
                 if exc_traceback:
-                    frame = exc_traceback.tb_frame
+                    tb = exc_traceback
+                    while tb.tb_next is not None:
+                        tb = tb.tb_next
+                    frame = tb.tb_frame
                     file_path = frame.f_code.co_filename
-                    line_number = exc_traceback.tb_lineno
+                    line_number = tb.tb_lineno
                 code_context = ""
                 if os.path.exists(file_path):
                     try:
@@ -1311,13 +1282,23 @@ if __name__ == "__main__":
                         code_context = '<br>'.join(code_lines)
                     except Exception:
                         code_context = "无法读取文件内容"
-                if window:
+                def _show_debug():
+                    from PyQt5.QtWidgets import QMessageBox
                     try:
-                        window.signal_emitter.show_debug_window.emit(error_msg, code_context, file_path)
-                    except Exception:
-                        logger.error(f"显示调试窗口失败: {error_msg[:100]}")
-                else:
-                    logger.error(f"未捕获异常(无窗口): {error_msg[:200]}")
+                        if window and hasattr(window, "signal_emitter") and hasattr(window.signal_emitter, "show_debug_window"):
+                            window.signal_emitter.show_debug_window.emit(error_msg, code_context, file_path)
+                        elif window and hasattr(window, "show_debug_window"):
+                            window.show_debug_window(error_msg, code_context, file_path)
+                        else:
+                            QMessageBox.critical(window, "程序异常", f"{error_msg[-1800:]}\n文件: {file_path}:{line_number}")
+                    except Exception as _emit_err:
+                        logger.error(f"显示调试窗口失败: {_emit_err}", exc_info=True)
+                        try:
+                            QMessageBox.critical(window if window else None, "程序异常", error_msg[-1800:])
+                        except Exception:
+                            pass
+                if window:
+                    QTimer.singleShot(0, _show_debug)
             except Exception:
                 pass
         sys.excepthook = excepthook
@@ -1387,7 +1368,10 @@ if __name__ == "__main__":
                         break
                     try:
                         logger.error("[卡死检测] 注入恢复无效，作为最后手段重启")
-                        os.environ['BILIDOWN_HANG_RESTART'] = str(restart_limit + 1)
+                        env = dict(os.environ, BILIDOWN_HANG_RESTART=str(restart_limit + 1))
+                        if getattr(sys, 'frozen', False):
+                            # 独立重启：旧进程退出时会删除自己的 _MEI 临时目录。
+                            env['PYINSTALLER_RESET_ENVIRONMENT'] = "1"
                         if _INSTANCE_MUTEX:
                             try:
                                 _ct.windll.kernel32.CloseHandle(_INSTANCE_MUTEX)
@@ -1399,7 +1383,8 @@ if __name__ == "__main__":
                         else:
                             _exe = sys.executable
                             _args = ['-u', os.path.abspath(__file__)] + list(sys.argv[1:])
-                        subprocess.Popen([_exe] + _args, cwd=os.path.dirname(os.path.abspath(__file__)))
+                        # 继承原工作目录，避免普通版改到 _internal 查找登录信息。
+                        subprocess.Popen([_exe] + _args, env=env)
                         logger.error("[卡死检测] 已启动新实例，即将退出当前进程")
                     except Exception as _e:
                         logger.error(f"[卡死检测] 自动重启失败: {_e}")

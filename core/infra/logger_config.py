@@ -2,12 +2,13 @@ import os
 import sys
 import logging
 import zipfile
-import shutil
+import re
+import tempfile
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from platform_utils import IS_MACOS, IS_WINDOWS, subprocess_no_window_kwargs
+from platform_utils import IS_WINDOWS
 
 
 def _get_app_dir():
@@ -34,7 +35,24 @@ def _get_app_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
-LOG_DIR = os.path.join(_get_app_dir(), 'log')
+def _package_root():
+    """打包的桌面应用使用真实包目录，避免将虚拟 AppData 路径交给资源管理器。"""
+    if IS_WINDOWS and getattr(sys, 'frozen', False) and os.environ.get('LOCALAPPDATA'):
+        try:
+            import ctypes
+            name = ctypes.create_unicode_buffer(128)
+            length = ctypes.c_uint32(len(name))
+            if ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(length), name) == 0:
+                # 由其他打包应用启动的进程可能继承宿主身份，限定本项目清单。
+                if name.value.casefold().startswith('80f5bbd6.b_'):
+                    return Path(os.environ['LOCALAPPDATA']) / 'Packages' / name.value
+        except (AttributeError, OSError):
+            pass
+    return None
+
+
+_PACKAGE_ROOT = _package_root()
+LOG_DIR = str(_PACKAGE_ROOT / 'LocalState' / 'log') if _PACKAGE_ROOT else os.path.join(_get_app_dir(), 'log')
 
 
 def get_app_dir():
@@ -82,34 +100,40 @@ def _ensure_log_dir():
     os.makedirs(LOG_DIR, exist_ok=True)
 
 
+def _open_log_handler():
+    global LOG_DIR
+    filename = datetime.now().strftime('%Y-%m-%d.log')
+    for directory in (Path(LOG_DIR), Path.home() / 'BilibiliDownloadTool' / 'log'):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(directory / filename, maxBytes=MAX_LOG_SIZE,
+                                          backupCount=BACKUP_COUNT, encoding='utf-8')
+        except OSError as error:
+            last_error = error
+            continue
+        LOG_DIR = str(directory)
+        return handler
+    raise last_error
+
+
 def setup_logging():
-    _ensure_log_dir()
-    
+    file_handler = _open_log_handler()
+    log_filepath = file_handler.baseFilename
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.DEBUG)
-    
-    existing_handlers = list(root_logger.handlers)
-    for h in existing_handlers:
+    for h in list(root_logger.handlers):
         root_logger.removeHandler(h)
-    
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(logging.DEBUG)
-    console_handler.setFormatter(_ColorFormatter())
-    try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    except Exception:
-        pass
-    root_logger.addHandler(console_handler)
-    
-    log_filename = datetime.now().strftime('%Y-%m-%d') + '.log'
-    log_filepath = os.path.join(LOG_DIR, log_filename)
-    
-    file_handler = RotatingFileHandler(
-        log_filepath,
-        maxBytes=MAX_LOG_SIZE,
-        backupCount=BACKUP_COUNT,
-        encoding='utf-8'
-    )
+
+    if sys.stdout is not None:
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(logging.DEBUG)
+        console_handler.setFormatter(_ColorFormatter())
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+        root_logger.addHandler(console_handler)
+
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(logging.Formatter(
         fmt=LOG_FORMAT,
@@ -135,7 +159,7 @@ def get_log_files():
     files = []
     if os.path.exists(LOG_DIR):
         for f in os.listdir(LOG_DIR):
-            if f.lower().endswith('.zip'):
+            if not _LOG_NAME.fullmatch(f):
                 continue
             fp = os.path.join(LOG_DIR, f)
             if os.path.isfile(fp):
@@ -189,189 +213,112 @@ def clear_old_logs(days=KEEP_DAYS):
     return removed, freed
 
 
+_LOG_NAME = re.compile(r'(?:\d{4}-\d{2}-\d{2}|bilidown_startup_error)\.log(?:\.\d+)?$', re.I)
+_SECRET = re.compile(
+    r"""(?i)(?<!\w)(?:cookie|set-cookie|authorization|sessdata|bili_jct|dedeuserid|"""
+    r"""refresh_token|access_token|access_key|token|csrf|password|qrcode_key|x-csrf-token)["']?\s*[:=：]"""
+)
+_QUERY = re.compile(r"""(https?://[^\s?"'<>]+)\?[^\s"'<>]+""", re.I)
+
+
+def _safe_log_line(line):
+    # 请求头可能包含多个凭证，整个字段之后都不写入支持包。
+    match = _SECRET.search(line)
+    if match:
+        line = line[:match.start()] + '[敏感信息已隐藏]\n'
+    return _QUERY.sub(r'\1?[参数已隐藏]', line)
+
+
+def _support_files():
+    dirs = [Path(LOG_DIR)]
+    if _PACKAGE_ROOT:
+        # 兼容升级前 Windows 将 Roaming 重定向到 LocalCache 的日志。
+        dirs.append(_PACKAGE_ROOT / 'LocalCache' / 'Roaming' / 'BilibiliDownloadTool' / 'log')
+    files = []
+    for directory in dirs:
+        try:
+            for path in directory.iterdir():
+                if _LOG_NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file():
+                    stat = path.stat()
+                    if stat.st_size:
+                        files.append((stat.st_mtime, stat.st_size, path))
+        except OSError:
+            continue
+    return sorted(files, reverse=True)
+
+
 def package_logs(output_path=None):
-    _ensure_log_dir()
-    
-    log_files = get_log_files()
-    if not log_files:
-        logger = logging.getLogger(__name__)
-        logger.warning("没有可打包的日志文件")
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, logging.FileHandler):
+            handler.flush()
+    files = _support_files()
+    if not files:
         return None
-    
-    max_pack_size = 50 * 1024 * 1024
-    files_to_pack = []
-    total_size = 0
-    for f in log_files:
-        if total_size + f['size'] > max_pack_size:
-            break
-        files_to_pack.append(f)
-        total_size += f['size']
-    if not files_to_pack:
-        files_to_pack = [log_files[0]]
-    
     if output_path is None:
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        output_path = os.path.join(LOG_DIR, f'logs_{timestamp}.zip')
-    
+        output_path = Path(LOG_DIR) / datetime.now().strftime('logs_%Y%m%d_%H%M%S_%f.zip')
+    target = Path(output_path).absolute()
+    if target.suffix.lower() != '.zip':
+        raise ValueError("日志压缩包必须保存为 .zip 文件")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    remaining = 50 * 1024 * 1024
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        tmp = Path(temp.name)
     try:
-        with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-            for f in files_to_pack:
-                arc_name = os.path.join('logs', f['name'])
-                zf.write(f['path'], arc_name)
-        
-        zip_size = os.path.getsize(output_path)
-        logger = logging.getLogger(__name__)
-        logger.info("日志打包完成: %s (%.2f KB)", output_path, zip_size / 1024)
-        return output_path
-    except Exception as e:
-        logger = logging.getLogger(__name__)
-        logger.error("日志打包失败: %s", str(e))
-        return None
+        with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for _, size, path in files:
+                if remaining <= 0:
+                    break
+                prefix = 'logs' if path.parent == Path(LOG_DIR) else 'logs/previous'
+                try:
+                    source = path.open('rb')
+                except OSError:
+                    continue
+                with source:
+                    # 只截取开始打包时的快照，避免一直追着活动日志读取。
+                    if size > remaining:
+                        source.seek(size - remaining)
+                        source.readline()
+                    data = source.read(min(size, remaining))
+                if data:
+                    text = data.decode('utf-8', errors='replace')
+                    archive.writestr(f'{prefix}/{path.name}', ''.join(
+                        _safe_log_line(line) for line in text.splitlines(keepends=True)))
+                    remaining -= len(data)
+            if not archive.namelist():
+                return None
+        os.replace(tmp, target)
+        return str(target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def copy_logs_to_clipboard():
-    zip_path = package_logs()
-    if not zip_path:
+    try:
+        path = package_logs()
+        return bool(path and _copy_path_to_clipboard(path))
+    except Exception:
+        logger.exception("日志打包失败")
         return False
-    
-    logger = logging.getLogger(__name__)
-    abs_path = os.path.abspath(zip_path)
-    
-    try:
-        from PyQt5.QtWidgets import QApplication
-        from PyQt5.QtCore import QMimeData, QUrl
-        
-        app = QApplication.instance()
-        if app:
-            clipboard = app.clipboard()
-            
-            mime_data = QMimeData()
-            url = QUrl.fromLocalFile(abs_path)
-            mime_data.setUrls([url])
-            clipboard.setMimeData(mime_data)
-            
-            logger.info("日志压缩包已复制到剪贴板: %s", zip_path)
-            return True
-    except Exception as e:
-        logger.debug("QClipboard文件复制失败: %s", str(e))
-    
-    try:
-        from PyQt5.QtWidgets import QApplication
-        clipboard = QApplication.clipboard()
-        clipboard.setText(abs_path)
-        logger.info("日志路径已复制到剪贴板: %s", abs_path)
-        return True
-    except Exception as e:
-        logger.warning("PyQt5剪贴板操作失败: %s", str(e))
-    
-    if IS_WINDOWS:
-        try:
-            import subprocess
-            safe_path = abs_path.replace('\\', '/')
-            ps_cmd = f'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText("{safe_path}")'
-            
-            proc = subprocess.Popen(
-                ['powershell', '-NoProfile', '-Command', ps_cmd],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                **subprocess_no_window_kwargs()
-            )
-            try:
-                stdout, stderr = proc.communicate(timeout=5)
-                if proc.returncode == 0:
-                    logger.info("日志路径已通过PowerShell复制到剪贴板")
-                    return True
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                logger.warning("PowerShell执行超时")
-        except Exception as e:
-            logger.debug("PowerShell剪贴板操作失败: %s", str(e))
-    elif IS_MACOS:
-        try:
-            import subprocess
-            proc = subprocess.Popen(
-                ['pbcopy'],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
-            )
-            proc.communicate(input=abs_path.encode('utf-8'), timeout=5)
-            if proc.returncode == 0:
-                logger.info("日志路径已通过pbcopy复制到剪贴板")
-                return True
-        except Exception as e:
-            logger.debug("pbcopy剪贴板操作失败: %s", str(e))
-    
-    logger.error("所有复制方式均失败，请手动复制: %s", abs_path)
-    return False
 
 
 def _copy_path_to_clipboard(file_path):
-    abs_path = os.path.abspath(file_path)
-    logger = logging.getLogger(__name__)
-
+    """只有文件 URL 成功写入才提示可直接粘贴，纯文本路径不能作为附件。"""
     try:
         from PyQt5.QtWidgets import QApplication
-        from PyQt5.QtCore import QMimeData, QUrl
+        from PyQt5.QtCore import QMimeData, QUrl, QThread
         app = QApplication.instance()
-        if app:
-            clipboard = app.clipboard()
-            mime_data = QMimeData()
-            url = QUrl.fromLocalFile(abs_path)
-            mime_data.setUrls([url])
-            clipboard.setMimeData(mime_data)
-            logger.info("日志压缩包已复制到剪贴板(文件URL): %s", file_path)
-            return True
-    except Exception as e:
-        logger.debug("QClipboard文件URL复制失败: %s", str(e))
-
-    try:
-        from PyQt5.QtWidgets import QApplication
-        clipboard = QApplication.clipboard()
-        clipboard.setText(abs_path)
-        logger.info("日志路径已复制到剪贴板(文本): %s", abs_path)
-        return True
-    except Exception as e:
-        logger.warning("PyQt5剪贴板操作失败: %s", str(e))
-
-    if IS_WINDOWS:
-        try:
-            import subprocess
-            safe_path = abs_path.replace('\\', '/')
-            ps_cmd = f'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText("{safe_path}")'
-            proc = subprocess.Popen(
-                ['powershell', '-NoProfile', '-Command', ps_cmd],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                **subprocess_no_window_kwargs()
-            )
-            stdout, stderr = proc.communicate(timeout=5)
-            if proc.returncode == 0:
-                logger.info("日志路径已通过PowerShell复制到剪贴板")
-                return True
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            logger.warning("PowerShell执行超时")
-        except Exception as e:
-            logger.debug("PowerShell剪贴板操作失败: %s", str(e))
-    elif IS_MACOS:
-        try:
-            import subprocess
-            proc = subprocess.Popen(
-                ['pbcopy'],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
-            )
-            proc.communicate(input=abs_path.encode('utf-8'), timeout=5)
-            if proc.returncode == 0:
-                logger.info("日志路径已通过pbcopy复制到剪贴板")
-                return True
-        except Exception as e:
-            logger.debug("pbcopy剪贴板操作失败: %s", str(e))
-
-    logger.error("所有复制方式均失败，请手动复制: %s", abs_path)
-    return False
+        if not app or QThread.currentThread() != app.thread() or not os.path.isfile(file_path):
+            return False
+        clipboard = app.clipboard()
+        url = QUrl.fromLocalFile(os.path.abspath(file_path))
+        mime_data = QMimeData()
+        mime_data.setUrls([url])
+        clipboard.setMimeData(mime_data)
+        actual = clipboard.mimeData()
+        return bool(actual and url in actual.urls())
+    except Exception:
+        logger.exception("复制日志文件失败")
+        return False
 
 
 def clear_all_logs():

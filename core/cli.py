@@ -145,25 +145,8 @@ def print_menu():
 
 
 def is_bilibili_url(text):
-    text = text.strip()
-    if not text:
-        return False
-    if re.search(r'https?://', text, re.IGNORECASE):
-        patterns = [
-            r'https?://(?:www\.)?bilibili\.com',
-            r'https?://(?:www\.)?b23\.tv',
-            r'https?://space\.bilibili\.com',
-            r'https?://cheese\.bilibili\.com',
-        ]
-        return any(re.search(p, text, re.IGNORECASE) for p in patterns)
-    standalone = [
-        r'^BV1[0-9A-Za-z]{9}$',
-        r'^av\d+$',
-        r'^\d{10,}$',
-        r'^ep\d+$',
-        r'^ss\d+$',
-    ]
-    return any(re.search(p, text, re.IGNORECASE) for p in standalone)
+    from video_parser import extract_media_link
+    return bool(extract_media_link(text))
 
 
 def do_parse():
@@ -197,7 +180,7 @@ def do_parse():
         def progress_cb(pct, msg):
             print(f"\r  进度: {pct}% - {msg}", end="", flush=True)
 
-        result = parser.parse_media(media_type, media_id, False, progress_cb)
+        result = parser.parse_media(media_type, media_id, False, progress_cb, episode_page=parse_result.get("page"))
         print()
 
         if not result.get("success"):
@@ -268,6 +251,12 @@ def do_parse_space(parser, mid):
         print(f"  [错误] {e}")
 
 
+def _progress(label):
+    def report(percent, downloaded, chunks=None):
+        print(f"\r  {label}进度: {percent:.0f}% ({downloaded / 1048576:.1f} MB)", end="", flush=True)
+    return report
+
+
 def do_download_video():
     result = do_parse()
     if not result:
@@ -330,7 +319,10 @@ def do_download_video():
             else:
                 media_type = "video"
 
-            play_info = parser._get_play_info(media_type, ep_bvid, ep_cid, False)
+            if media_type == "video" and not ep.get("cid") and ep.get("bvid"):
+                ep_cid = parser._get_cid("video", ep_bvid, ep.get("sub_page") or 1)
+            play_info = parser._get_play_info(media_type, ep_bvid, ep_cid, False,
+                                              season_id=ep.get("season_id"), ep_id=ep.get("ep_id"))
             if not play_info.get("success"):
                 print(f"  [错误] 获取下载链接失败: {play_info.get('error', '未知')}")
                 continue
@@ -340,14 +332,10 @@ def do_download_video():
             audio_url = play_info.get("audio_url", "")
             ep_kid = play_info.get("kid")
 
-            video_url = ""
-            qn_str = str(qn)
-            if qn_str in video_urls:
-                video_url = video_urls[qn_str]
-            else:
-                for url in video_urls.values():
-                    video_url = url
-                    break
+            video_url = video_urls.get(qn) or video_urls.get(str(qn))
+            if not video_url:
+                video_url = next((v for k, v in video_urls.items() if isinstance(k, tuple) and k[0] == qn),
+                                 next(iter(video_urls.values()), ""))
 
             if not video_url:
                 print(f"  [错误] 未获取到视频链接")
@@ -362,24 +350,12 @@ def do_download_video():
                 video_file = os.path.join(save_path, f"{safe_title}.mp4")
 
             print(f"  下载视频流...")
-            def video_progress(done, total):
-                pct = int(done / total * 100) if total > 0 else 0
-                mb_done = done / 1024 / 1024
-                mb_total = total / 1024 / 1024
-                print(f"\r  视频进度: {pct}% ({mb_done:.1f}/{mb_total:.1f}MB)", end="", flush=True)
-
-            parser.download_file(video_url, video_file + ".video.tmp", video_progress, "video", ep_bvid, kid=ep_kid)
+            parser.download_file(video_url, video_file + ".video.tmp", _progress("视频"), "video", ep_bvid, kid=ep_kid)
             print()
 
             if audio_url:
                 print(f"  下载音频流...")
-                def audio_progress(done, total):
-                    pct = int(done / total * 100) if total > 0 else 0
-                    mb_done = done / 1024 / 1024
-                    mb_total = total / 1024 / 1024
-                    print(f"\r  音频进度: {pct}% ({mb_done:.1f}/{mb_total:.1f}MB)", end="", flush=True)
-
-                parser.download_file(audio_url, video_file + ".audio.tmp", audio_progress, "audio", ep_bvid, kid=ep_kid)
+                parser.download_file(audio_url, video_file + ".audio.tmp", _progress("音频"), "audio", ep_bvid, kid=ep_kid)
                 print()
 
                 print(f"  合并音视频...")
@@ -475,7 +451,7 @@ def do_download_danmaku():
         media_type = parse_result["type"]
         media_id = parse_result["id"]
 
-        result = parser.parse_media(media_type, media_id, False)
+        result = parser.parse_media(media_type, media_id, False, episode_page=parse_result.get("page"))
         if not result.get("success"):
             print(f"  [错误] 解析失败: {result.get('error')}")
             return
@@ -509,19 +485,21 @@ def do_download_danmaku():
         os.makedirs(save_path, exist_ok=True)
 
         for idx in selected_eps:
-            if idx >= len(collection):
+            if not 0 <= idx < len(collection):
                 continue
             ep = collection[idx]
-            ep_cid = ep.get("cid", cid)
-            ep_title = ep.get("title", title)
+            ep_cid = ep.get("cid") or cid
+            if not ep.get("cid") and ep.get("bvid") and result.get("type") == "video":
+                ep_cid = parser._get_cid("video", ep["bvid"], ep.get("sub_page") or 1)
+            ep_title = ep.get("title") or ep.get("ep_title") or title
 
             print(f"\n  正在获取弹幕: {ep_title}")
             danmaku_result = parser.get_danmaku(ep_cid, aid=None)
-            if not danmaku_result.get("success"):
+            if danmaku_result.get("error"):
                 print(f"  [错误] {danmaku_result.get('error', '获取失败')}")
                 continue
 
-            danmaku_list = danmaku_result.get("danmaku", [])
+            danmaku_list = (danmaku_result.get("data") or {}).get("danmaku", [])
             print(f"  获取到 {len(danmaku_list)} 条弹幕")
 
             safe_title = sanitize_filename(ep_title)
@@ -636,13 +614,15 @@ def do_download_cover():
             print(f"  [错误] {parse_result['error']}")
             return
 
-        result = parser.parse_media(parse_result["type"], parse_result["id"], False)
+        result = parser.parse_media(parse_result["type"], parse_result["id"], False, episode_page=parse_result.get("page"))
         if not result.get("success"):
             print(f"  [错误] 解析失败: {result.get('error')}")
             return
 
         title = result.get("title", "未知")
-        cover_url = result.get("cover", "")
+        cover_url = result.get("pic") or result.get("cover") or ""
+        if cover_url.startswith("//"):
+            cover_url = "https:" + cover_url
         if not cover_url:
             print("  [错误] 未获取到封面链接")
             return
@@ -664,11 +644,7 @@ def do_download_cover():
 
         cover_file = os.path.join(save_path, f"{safe_title}_cover.{ext}")
 
-        def cover_progress(done, total):
-            pct = int(done / total * 100) if total > 0 else 0
-            print(f"\r  下载进度: {pct}%", end="", flush=True)
-
-        parser.download_file(cover_url, cover_file, cover_progress, "cover")
+        parser.download_file(cover_url, cover_file, _progress("下载"), "cover")
         print(f"\n  [成功] 已保存: {cover_file}")
 
     except Exception as e:
@@ -756,29 +732,14 @@ def _download_by_url(url):
             print(f"  [错误] {parse_result['error']}")
             return
 
-        result = parser.parse_media(parse_result["type"], parse_result["id"], False)
+        result = parser.parse_media(parse_result["type"], parse_result["id"], False, episode_page=parse_result.get("page"))
         if not result.get("success"):
             print(f"  [错误] 解析失败: {result.get('error')}")
             return
 
         title = result.get("title", "")
         bvid = result.get("bvid", "")
-        cid = result.get("cid", "")
-
-        is_bangumi = result.get("is_bangumi", False)
-        is_cheese = result.get("is_cheese", False)
-        if is_bangumi:
-            media_type = "bangumi"
-        elif is_cheese:
-            media_type = "cheese"
-        else:
-            media_type = "video"
-
-        play_info = parser._get_play_info(media_type, bvid, cid, False)
-        if not play_info.get("success"):
-            print(f"  [错误] 获取下载链接失败: {play_info.get('error')}")
-            return
-
+        play_info = result
         video_urls = play_info.get("video_urls", {})
         audio_url = play_info.get("audio_url", "")
         ep_kid = play_info.get("kid")
@@ -793,18 +754,12 @@ def _download_by_url(url):
         video_file = os.path.join(save_path, f"{safe_title}.mp4")
 
         print(f"  下载视频流...")
-        def vp(done, total):
-            pct = int(done / total * 100) if total > 0 else 0
-            print(f"\r  视频进度: {pct}%", end="", flush=True)
-        parser.download_file(video_url, video_file + ".video.tmp", vp, "video", bvid, kid=ep_kid)
+        parser.download_file(video_url, video_file + ".video.tmp", _progress("视频"), "video", bvid, kid=ep_kid)
         print()
 
         if audio_url:
             print(f"  下载音频流...")
-            def ap(done, total):
-                pct = int(done / total * 100) if total > 0 else 0
-                print(f"\r  音频进度: {pct}%", end="", flush=True)
-            parser.download_file(audio_url, video_file + ".audio.tmp", ap, "audio", bvid, kid=ep_kid)
+            parser.download_file(audio_url, video_file + ".audio.tmp", _progress("音频"), "audio", bvid, kid=ep_kid)
             print()
 
             print(f"  合并音视频...")

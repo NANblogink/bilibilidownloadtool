@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+android {
+    namespace 'cn.bilidown.mobile'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'cn.bilidown.mobile'
+        minSdk 29
+        targetSdk 34
+        versionCode 11
+        versionName '0.11.0'
+    }
+    buildFeatures { aidl true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+repositories { google(); mavenCentral() }
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'com.geetest.sensebot:sensebot:4.4.2.1'
+    implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+    implementation 'com.squareup.okio:okio:1.17.5'
+    implementation 'com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.0.0'
+    implementation 'com.google.zxing:core:3.5.3'
+}
